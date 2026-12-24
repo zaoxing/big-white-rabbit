@@ -43,10 +43,21 @@ from .common import (
     submit_request,
     text_from_blocks,
 )
+from .completions_api import register_completions_routes
 from .ctxbench import ContextBenchRunner
 from .downloads import DownloadManager, HubIndex, ModelScopeIndex, MSFetcher
+from .generation import Admitted, outcome_of
 from .params import build_params
 from .profiles import ProfileError, ProfileStore, normalise_sampling
+from .reasoning import ReasoningSplitter, split_reasoning, wants_reasoning
+from .responses_api import register_responses_routes
+from .safety import (
+    History,
+    SafetyStopped,
+    SafetySurface,
+    SafetyTurn,
+    safety_stopped_response,
+)
 from .schemas import (
     ChatCompletion,
     ChatCompletionChunk,
@@ -64,14 +75,17 @@ from .schemas import (
     ToolCallDelta,
     Usage,
     _rid,
+    usage_payload,
 )
-from .stats import ServerStats
+from .stats import ServerStats, runtime_report
 from .tools import (
     ParsedToolCall,
     ToolCallStreamParser,
     inject_tools,
+    native_message,
     parse_tool_calls,
     render_assistant_turn,
+    render_native,
     render_tool_response,
     resolve_tool_choice,
     tool_names,
@@ -150,7 +164,7 @@ def _message_pairs(req: ChatCompletionRequest) -> list[tuple[str, str]]:
 
 
 def render_pairs(
-    model: Model | MLXEngine, pairs: list[tuple[str, str]]
+    model: Model | MLXEngine, pairs: list[tuple[str, str]], *, thinking: bool = False
 ) -> str:
     """Apply the model's chat template to prepared `(role, text)` pairs.
 
@@ -158,6 +172,8 @@ def render_pairs(
     pairs but must not reimplement templating or the error mapping.
     """
     try:
+        if thinking:
+            return model.apply_chat_template(pairs, True, enable_thinking=True)
         return model.apply_chat_template(pairs, True)
     except (RuntimeError, ValueError) as exc:
         # No template, or one llama.cpp cannot apply. That is a request-level problem the
@@ -165,22 +181,45 @@ def render_pairs(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-def _render_prompt(model: Model | MLXEngine, req: ChatCompletionRequest) -> str:
+def _render_prompt(
+    model: Model | MLXEngine, req: ChatCompletionRequest, *, thinking: bool = False
+) -> str:
     """Render a ChatCompletionRequest to the raw prompt string for the engine."""
     if not req.messages:
         raise HTTPException(status_code=400, detail="messages must not be empty")
+    if getattr(model, "native_chat", False):
+        messages = [native_message("system" if m.role == "developer" else m.role, _message_text(m),
+                                   m.tool_calls, m.tool_call_id) for m in req.messages]
+        try:
+            return render_native(model, messages, req.tools, req.tool_choice, thinking=thinking)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     pairs = _message_pairs(req)
     if req.tools:
         # Tools cannot be handed to llama_chat_apply_template (no argument for them, and
         # it pattern-matches templates instead of running jinja), so they go into the
         # system message text before templating. See server/tools.py.
         pairs = inject_tools(pairs, req.tools, req.tool_choice)
-    return render_pairs(model, pairs)
+    return render_pairs(model, pairs, thinking=thinking)
 
 
 # Public alias -- backlog asks to settle on one name; keep both so callers
 # and tests can use either spelling without churn.
 render_prompt = _render_prompt
+
+
+def _tool_history(req: ChatCompletionRequest) -> History:
+    history = History()
+    for m in req.messages:
+        if m.role == "assistant":
+            history.latest = []
+            for call in m.tool_calls or ():
+                fn = call.get("function")
+                if isinstance(fn, dict):
+                    history.add_call(call.get("id"), fn.get("name"), fn.get("arguments"))
+        elif m.role == "tool":
+            history.add_result(m.tool_call_id, _message_text(m))
+    return history
 
 
 def _request_params(
@@ -348,6 +387,8 @@ def build_app(
         if model_dir is not None else None
     )
     ms_index = ModelScopeIndex()
+    if config.safety_config and (pool is not None or config.engine != "mlx"):
+        raise ValueError("safety_config needs engine='mlx' and a single model")
     if pool is None and config.engine not in ("metal", "mlx"):
         raise ValueError(
             f"engine must be 'metal' or 'mlx'; got {config.engine!r}"
@@ -470,6 +511,9 @@ def build_app(
 
     app = FastAPI(title="Big White Rabbit", lifespan=lifespan)
     app.state.engine = async_engine
+    safety = SafetySurface(engine)
+    app.add_exception_handler(SafetyStopped, safety_stopped_response)  # type: ignore[arg-type]
+    app.include_router(safety.router())
     app.state.pool = pool
     app.state.resolve = resolve
     # Counters behind /admin/api/stats. Created here rather than in the webui
@@ -545,6 +589,8 @@ def build_app(
         spec = speculation_summary(engine)
         if spec is not None:
             body["speculation"] = spec
+        if safety.monitor is not None:
+            body["safety"] = safety.monitor.summary()
         return body
 
     @app.get("/v1/models")
@@ -556,6 +602,59 @@ def build_app(
         if profile_store is not None:
             ids += [eid for eid, _base, _p in profile_store.exposed()]
         return ModelList(data=[ModelCard(id=i) for i in ids])
+
+    async def admit(
+        req: ChatCompletionRequest, http_request: Request, response_id: str,
+        *, raw_prompt: str | None = None,
+    ) -> Admitted:
+        """Resolve, render, review and submit one request; the pool bracket is open on
+        return and closed here on any failure. `raw_prompt` skips the chat template."""
+        try:
+            served, engine_r, renderer_r, overlay = await resolve(req.model)
+        except ModelPoolError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        request_started(served)
+        turn: SafetyTurn | None = None
+        try:
+            # Only a renderer that runs the model's own template can switch thinking on;
+            # llama.cpp's pattern matcher has no such argument, so there it stays off.
+            thinking = (
+                raw_prompt is None
+                and wants_reasoning(req.reasoning_effort, req.chat_template_kwargs)
+                and getattr(renderer_r, "supports_thinking", False)
+            )
+            text = raw_prompt
+            if text is None:
+                text = _render_prompt(renderer_r, req, thinking=thinking)
+            # The profile supplies DEFAULTS: an explicit value on the request
+            # always wins, because a client that asked for temperature=0 means it
+            # even when the profile it selected prefers 0.7.
+            params = _request_params(req, defaults=overlay)
+            known_tools = _parsing_names(req)
+            # Read BEFORE submitting: the delta across the request is how many
+            # prompt tokens the prefix cache served. Under concurrency a token
+            # can land on a neighbouring request's tally, but the SUM -- which is
+            # all /admin/api/stats reports -- stays exact.
+            cached_before = _prefix_tokens(engine_r)
+            prompt, turn = safety.begin(
+                renderer_r, text, params, history=_tool_history(req), known=known_tools,
+                response_id=response_id, http_request=http_request,
+                chat=raw_prompt is None, reasoning=thinking,
+            )
+            n_prompt = len(prompt) if isinstance(prompt, list) else count_tokens(renderer_r, prompt)
+            t_submit = time.perf_counter()
+            request_id = await submit_request(engine_r, prompt, params)
+        except BaseException:  # noqa: BLE001 - re-raised; the bracket and a claimed replay must close
+            if turn is not None:
+                turn.finish()
+            request_finished(served)
+            raise
+        return Admitted(
+            engine=engine_r, request_id=request_id, served=served, prompt=text,
+            params=params, known_tools=known_tools, thinking=thinking, n_prompt=n_prompt,
+            cached_before=cached_before, t_submit=t_submit, turn=turn,
+        )
 
     @app.post("/v1/chat/completions")
     async def chat_completions(req: ChatCompletionRequest, http_request: Request):
@@ -570,29 +669,13 @@ def build_app(
         if cap_error is not None:
             raise HTTPException(status_code=400, detail=cap_error)
 
-        try:
-            served, engine_r, renderer_r, overlay = await resolve(req.model)
-        except ModelPoolError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        request_started(served)
+        completion_id = _rid("chatcmpl")
+        adm = await admit(req, http_request, completion_id)
+        served, engine_r, request_id = adm.served, adm.engine, adm.request_id
+        params, known_tools, turn = adm.params, adm.known_tools, adm.turn
+        n_prompt, cached_before, t_submit = adm.n_prompt, adm.cached_before, adm.t_submit
         streaming = False
         try:
-            prompt = _render_prompt(renderer_r, req)
-            # The profile supplies DEFAULTS: an explicit value on the request
-            # always wins, because a client that asked for temperature=0 means it
-            # even when the profile it selected prefers 0.7.
-            params = _request_params(req, defaults=overlay)
-            known_tools = _parsing_names(req)
-            n_prompt = count_tokens(renderer_r, prompt)
-            # Read BEFORE submitting: the delta across the request is how many
-            # prompt tokens the prefix cache served. Under concurrency a token
-            # can land on a neighbouring request's tally, but the SUM -- which is
-            # all /admin/api/stats reports -- stays exact.
-            cached_before = _prefix_tokens(engine_r)
-            t_submit = time.perf_counter()
-            request_id = await submit_request(engine_r, prompt, params)
-
             if req.stream:
                 # From here the generator owns the bracket: its finally
                 # is the only place that knows when the stream is done.
@@ -611,6 +694,10 @@ def build_app(
                         cached_before=cached_before,
                         served=served,
                         on_finished=lambda: request_finished(served),
+                        turn=turn,
+                        thinking=adm.thinking,
+                        prompt=adm.prompt,
+                        include_usage=bool(req.stream_options and req.stream_options.include_usage),
                     ),
                 )
 
@@ -620,12 +707,13 @@ def build_app(
             # thing that now withholds text. With no `stop` it is a pass-through, so this
             # path is byte-identical to what it produced before.
             stopper = StopSequenceFilter(params.stop)
+            completed = False
             try:
                 parts: list[str] = []
                 n_completion = 0
                 finish_reason = "stop"
                 t_first: float | None = None
-                async for out in engine_r.stream(request_id):
+                async for out in turn.stream(engine_r, request_id):
                     if t_first is None:
                         t_first = time.perf_counter()
                     if await http_request.is_disconnected():
@@ -645,8 +733,10 @@ def build_app(
                         # reason goes through the same table as the engine's own, so the
                         # two cannot name this condition differently.
                         finish_reason = _openai_finish_reason("stop_sequence")
+                        completed = True
                         break
                     if out.finished:
+                        completed = True
                         finish_reason = _openai_finish_reason(out.finish_reason)
                 else:
                     parts.append(stopper.flush())
@@ -657,9 +747,10 @@ def build_app(
                     n_prompt=n_prompt, n_completion=n_completion,
                     cached_before=cached_before,
                     t_submit=t_submit, t_first=t_first, model=served,
+                    outcome=outcome_of(completed),
                 )
 
-            text = "".join(parts)
+            reasoning, text = split_reasoning("".join(parts), adm.thinking, adm.prompt)
             content: str | None = text
             tool_calls: list[ToolCall] | None = None
             try:
@@ -676,16 +767,23 @@ def build_app(
                 content = parsed.content
                 if parsed.tool_calls:
                     tool_calls = [_tool_call(c) for c in parsed.tool_calls]
+                    for c in parsed.tool_calls:
+                        turn.issue(c.id, c.name)
                     # The engine's reasons are eog/length/context/cancelled; "tool_calls"
                     # exists only at the protocol boundary, so it is set here.
                     finish_reason = "tool_calls"
+            turn.finish()
             return ChatCompletion(
+                id=completion_id,
                 # the model actually served, which in pool mode is not the
                 # startup default
                 model=served,
                 choices=[
                     Choice(
-                        message=ResponseMessage(content=content, tool_calls=tool_calls),
+                        message=ResponseMessage(
+                            content=content, tool_calls=tool_calls,
+                            reasoning_content=reasoning or None,
+                        ),
                         finish_reason=finish_reason,
                     )
                 ],
@@ -698,6 +796,7 @@ def build_app(
         finally:
             if not streaming:
                 request_finished(served)
+                turn.finish()
 
     # --- Anthropic Messages surface -------------------------------------------------
     # Mounted on the same app so one server serves both protocols against one loaded
@@ -719,8 +818,20 @@ def build_app(
         # One defaults-merge for an exposed profile's sampling bundle, so the
         # two surfaces cannot disagree about what "default, not override" means.
         request_params=_request_params,
+        safety=safety,
     )
     app.include_router(anthropic_router)
+
+    def record(engine: object, **counts: Any) -> None:
+        _record(stats, engine, **counts)
+
+    for register in (register_responses_routes, register_completions_routes):
+        register(app, admit=admit, record=record, request_finished=request_finished)
+
+    @app.get("/v1/stats")
+    async def runtime_stats() -> dict[str, Any]:
+        return runtime_report(
+            stats, engine=engine, model_name=model_name, pool=pool, config=config)
 
     return app
 
@@ -752,6 +863,7 @@ def _record(
     t_submit: float,
     t_first: float | None,
     model: str | None = None,
+    outcome: str = "successful",
 ) -> None:
     """Fold a finished request into the counters. Swallows everything.
 
@@ -770,6 +882,9 @@ def _record(
             prefill_seconds=(t_first - t_submit) if t_first else None,
             decode_seconds=(now - t_first) if t_first else None,
             model=model,
+            outcome=outcome,
+            ttft=(t_first - t_submit) if t_first else None,
+            elapsed=now - t_submit,
         )
     except Exception:  # noqa: BLE001 - counters must never break a response
         pass
@@ -789,14 +904,20 @@ async def _sse(
     cached_before: int = 0,
     served: str | None = None,
     on_finished: Callable[[], None] | None = None,
+    turn: SafetyTurn | None = None,
+    thinking: bool = False,
+    prompt: str = "",
+    include_usage: bool = False,
 ) -> AsyncIterator[bytes]:
     """Emit OpenAI-shaped SSE frames, then `[DONE]`.
+
+    `include_usage` adds OpenAI's last chunk, with the token counts and no choices.
 
     `on_finished` runs in the finally, after the engine slot is released: it
     is how the handler's in-flight bracket on the pool closes for a stream,
     whose handler returned long before the last token.
     """
-    completion_id = _rid("chatcmpl")
+    completion_id = turn.response_id if turn is not None else _rid("chatcmpl")
     # Two things now withhold text on this one stream, and the order is load-bearing:
     # the stop filter runs FIRST, upstream of the tool parser. A stop sequence is
     # defined over the model's raw output -- that is what the engine scans to stop
@@ -811,6 +932,8 @@ async def _sse(
     # for this request, and the parser answers that by passing every chunk through
     # untouched -- so this path needs no "no parser" variant of itself.
     parser = ToolCallStreamParser(known_tools)
+    # Between the two: a call the model only thinks about is not a call.
+    splitter = ReasoningSplitter(thinking, prompt)
 
     def frame(choice: ChunkChoice) -> bytes:
         chunk = ChatCompletionChunk(id=completion_id, model=model_name, choices=[choice])
@@ -820,6 +943,8 @@ async def _sse(
         # finish_reason is re-added explicitly below because OpenAI *does* send it as
         # null on every non-final chunk, and some clients switch on its presence.
         payload = chunk.model_dump(exclude_none=True)
+        if include_usage:
+            payload["usage"] = None
         for ch in payload["choices"]:
             ch.setdefault("finish_reason", None)
             ch.setdefault("delta", {})
@@ -833,6 +958,10 @@ async def _sse(
         split across token pieces can be recognised at all. With parsing off nothing is
         withheld, so each piece becomes exactly one content frame.
         """
+        reasoning, piece = splitter.push(piece)
+        if final:
+            more, tail = splitter.flush()
+            reasoning, piece = reasoning + more, piece + tail
         try:
             text, calls = parser.push(piece)
             if final:
@@ -843,20 +972,26 @@ async def _sse(
             # the response (or the process) over a parse.
             text, calls = piece, []
         out: list[bytes] = []
+        if reasoning:
+            out.append(frame(ChunkChoice(delta=Delta(reasoning_content=reasoning))))
         if text:
             out.append(frame(ChunkChoice(delta=Delta(content=text))))
         for call in calls:
+            if turn is not None:
+                turn.issue(call.id, call.name)
             out.append(
                 frame(ChunkChoice(delta=Delta(tool_calls=[_tool_call_delta(call)])))
             )
         return out
 
     n_completion = 0
+    completed = False
     t_first: float | None = None
     try:
         # First frame announces the role and carries no content, as OpenAI does.
         yield frame(ChunkChoice(delta=Delta(role="assistant")))
-        async for out in engine.stream(request_id):
+        source = engine.stream(request_id) if turn is None else turn.stream(engine, request_id)
+        async for out in source:
             if t_first is None:
                 t_first = time.perf_counter()
             # Same rule as the non-streaming path: the natural-end retirement
@@ -877,6 +1012,7 @@ async def _sse(
                 for f in tool_frames(text, final=final):
                     yield f
             if final:
+                completed = True
                 reason = _openai_finish_reason(
                     "stop_sequence" if hit else out.finish_reason
                 )
@@ -885,15 +1021,27 @@ async def _sse(
                 yield frame(ChunkChoice(delta=Delta(), finish_reason=reason))
             if hit:
                 break  # `release` in the finally cancels whatever is still in flight
+        if include_usage and completed:
+            last = ChatCompletionChunk(id=completion_id, model=model_name, choices=[])
+            payload = {**last.model_dump(), "usage": usage_payload(n_prompt, n_completion)}
+            yield f"data: {json.dumps(payload)}\n\n".encode()
+        yield b"data: [DONE]\n\n"
+    except SafetyStopped as exc:
+        # The 200 is long gone; an `error` object is how OpenAI's clients learn of a
+        # failure mid-stream.
+        yield f"data: {json.dumps({'error': exc.body})}\n\n".encode()
         yield b"data: [DONE]\n\n"
     finally:
         engine.release(request_id)
+        if turn is not None:
+            turn.finish()
         if stats is not None:
             _record(
                 stats, engine,
                 n_prompt=n_prompt, n_completion=n_completion,
                 cached_before=cached_before,
                 t_submit=t_submit, t_first=t_first, model=served,
+                outcome=outcome_of(completed),
             )
         if on_finished is not None:
             on_finished()

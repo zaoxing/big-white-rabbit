@@ -8,6 +8,7 @@ next to these without restructuring. Phase 0 ships only ``generate`` and ``info`
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 
@@ -205,6 +206,14 @@ def _cmd_serve(argv: list[str]) -> int:
                          "sooner. Output-identical. Mutually exclusive with "
                          "--speculative / --mlx-mtp; composes with --mlx-prefix-cache; forces f16 KV "
                          "(mlx_kv_bits is ignored with a warning)")
+    ap.add_argument("--concurrency-control", choices=("off", "aimd"), default="off",
+                    help="with --mlx-batch: 'aimd' searches for the batch width that "
+                         "decodes fastest, up to --n-seq-max, and queues the rest "
+                         "(default off: batch everything that arrives)")
+    ap.add_argument("--mlx-ngram-ssd", action="store_true",
+                    help="Qwen4 on MLX: read the n-gram tables from the SSD as tokens "
+                         "need them instead of loading them (10.7 GiB less memory on "
+                         "Qwen4-35B-A3B, somewhat slower; same output)")
     ap.add_argument("--mlx-mtp", action="store_true",
                     help="MLX MTP-head speculation (needs an mtp.safetensors sidecar; "
                          "SPEC-mlx-mtp-draft.md). Output-identical but MEASURED SLOWER "
@@ -219,6 +228,10 @@ def _cmd_serve(argv: list[str]) -> int:
                          "(agent-loop TTFT; 2K 28s->~1s measured)")
     ap.add_argument("--mlx-prefix-cache-size", type=int, default=2,
                     help="max cached MLX prompt snapshots, LRU (default 2)")
+    ap.add_argument("--safety-config", default=None, metavar="PLAN|off",
+                    help="monitor requests with the probes and policies of this plan "
+                         "(MLX, single model; see SAFETY.md). Default: "
+                         "$BWR_SAFETY_CONFIG, else off")
     ap.add_argument("--kv-type", choices=("f16", "q8_0", "q4_0"), default="f16",
                     help="Metal KV cache type (llama.cpp type_k/type_v). q8_0 halves "
                          "KV bytes per token, q4_0 quarters them: a longer context in "
@@ -294,6 +307,9 @@ def _cmd_serve(argv: list[str]) -> int:
             "mlx_kv_bits": "mlx_kv_bits",
             "mlx_mtp": "mlx_mtp", "mlx_mtp_depth": "mlx_mtp_depth",
             "mlx_batch": "mlx_batch", "preload": "preload",
+            "safety_config": "safety_config",
+            "mlx_concurrency": "concurrency_control",
+            "mlx_ngram_ssd": "mlx_ngram_ssd",
             # Without this a nested layout like `<repo>/4-bit` would serve
             # under the name "4-bit", which is what clients would see in
             # /v1/models.
@@ -314,6 +330,18 @@ def _cmd_serve(argv: list[str]) -> int:
                 args.no_flash_attn = not data[k]
             else:
                 setattr(args, dest, data[k])
+
+    if args.safety_config is None:
+        args.safety_config = os.environ.get("BWR_SAFETY_CONFIG") or None
+    if args.safety_config == "off":
+        args.safety_config = None
+    if args.safety_config and (args.engine != "mlx" or args.model_dir is not None):
+        # A plan's probes belong to one checkpoint, and only the MLX engine can
+        # read activations. Refused, not ignored: running unmonitored after
+        # asking for monitoring is the one outcome nobody wants.
+        print("bwr serve: --safety-config needs --engine mlx and a single -m model",
+              file=sys.stderr)
+        return 2
 
     if args.model is not None and getattr(args, "model_dir", None) is not None:
         print("bwr serve: --model and --model-dir are mutually exclusive "
@@ -392,6 +420,8 @@ def _cmd_serve(argv: list[str]) -> int:
         model_dir=getattr(args, "model_dir", None),
         preload=getattr(args, "preload", None),
         mlx_batch=getattr(args, "mlx_batch", False),
+        mlx_concurrency=args.concurrency_control,
+        mlx_ngram_ssd=args.mlx_ngram_ssd,
         mlx_mtp=getattr(args, "mlx_mtp", False),
         mlx_mtp_depth=getattr(args, "mlx_mtp_depth", 0),
         prefix_cache=args.prefix_cache,
@@ -401,6 +431,7 @@ def _cmd_serve(argv: list[str]) -> int:
         ssd_hotlist=args.ssd_hotlist,
         ssd_hotlist_k=args.ssd_hotlist_k,
         ssd_hotlist_bytes=ssd_bytes,
+        safety_config=args.safety_config,
         engine=args.engine,
     )
     return 0
@@ -471,12 +502,49 @@ def _cmd_tune(argv: list[str]) -> int:
     return 0
 
 
+def _cmd_monitor(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(
+        prog="bwr monitor", description="Watch a running server (read-only; GET /v1/stats).")
+    ap.add_argument("--server", default=os.environ.get("BWR_HOST", "http://127.0.0.1:1919"))
+    ap.add_argument("--interval", type=float, default=1.0, help="seconds between samples (default 1)")
+    ap.add_argument("--once", action="store_true", help="print one frame and exit")
+    ap.add_argument("--json", action="store_true", help="one JSON object per sample")
+    args = ap.parse_args(argv)
+    if args.interval <= 0:
+        print("bwr monitor: --interval must be positive", file=sys.stderr)
+        return 2
+    from .monitor import run
+
+    return run(args.server, args.interval, once=args.once, as_json=args.json)
+
+
+def _cmd_launch(argv: list[str]) -> int:
+    from .agents import AGENTS, launch
+
+    ap = argparse.ArgumentParser(
+        prog="bwr launch",
+        description="Run a coding agent against a running server. Arguments after -- go "
+                    "to the agent. Its own configuration files are not touched.")
+    ap.add_argument("agent", choices=sorted(AGENTS))
+    ap.add_argument("--server", default=os.environ.get("BWR_HOST", "http://127.0.0.1:1919"))
+    ap.add_argument("--model", "-m", default=None, help="served model id (default: the first)")
+    ap.add_argument("--dry-run", action="store_true", help="print the command and change nothing")
+    extra: list[str] = []
+    if "--" in argv:
+        cut = argv.index("--")
+        argv, extra = argv[:cut], argv[cut + 1:]
+    args = ap.parse_args(argv)
+    return launch(args.agent, args.server, extra, model=args.model, dry_run=args.dry_run)
+
+
 _COMMANDS = {
     "info": _cmd_info,
     "host": _cmd_host,
     "generate": _cmd_generate,
     "serve": _cmd_serve,
     "tune": _cmd_tune,
+    "monitor": _cmd_monitor,
+    "launch": _cmd_launch,
 }
 
 

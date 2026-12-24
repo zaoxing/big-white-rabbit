@@ -107,6 +107,17 @@ class MLXBatch:
         for c in self.caches or []:
             c.filter(idx)
 
+    def extract(self, request_id: int) -> list:
+        """Take one row out as the single-sequence cache `join` accepts back."""
+        import mlx.core as mx
+
+        i = self.rows.index(request_id)
+        cache = [c.extract(i) for c in self.caches or []]
+        # Forced now: a lazy slice would keep the whole batch's buffers alive.
+        mx.eval([c.state for c in cache])
+        self.leave([request_id])
+        return cache
+
     def _merge(self, caches: list[list]) -> list:
         out = []
         for layer in range(len(caches[0])):
@@ -165,7 +176,11 @@ def _concat_batched(a: Any, b: Any) -> Any:
       with a longer prompt than anything in flight is entirely normal.
     """
     import mlx.core as mx
-    from mlx_lm.models.cache import ArraysCache
+    from mlx_lm.models.cache import ArraysCache, CacheList
+
+    if isinstance(a, CacheList):
+        # Qwen4's attention layers: keys and values, then the sparse index's keys.
+        return type(a)(*(_concat_batched(x, y) for x, y in zip(a.caches, b.caches)))
 
     if isinstance(a, ArraysCache):
         out = type(a)(len(a.cache))
@@ -177,8 +192,10 @@ def _concat_batched(a: Any, b: Any) -> Any:
             out.left_padding = mx.concatenate([a.left_padding, b.left_padding])
         return out
 
-    ka, va, oa, pa = a.state
-    kb, vb, ob, pb = b.state
+    # By name, not by unpacking `state`: mlx-lm 0.32 added `_idx` to that tuple
+    # and every mid-flight join died on "too many values to unpack".
+    ka, va, oa, pa = a.keys, a.values, a.offset, a.left_padding
+    kb, vb, ob, pb = b.keys, b.values, b.offset, b.left_padding
     # For a BATCHED cache `offset` is ALREADY the per-row content length
     # (the constructor seeds it to -left_padding and merge adds T back), so
     # content length is offset, NOT offset - left_padding. Subtracting the

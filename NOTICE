@@ -23,3 +23,39 @@ This product includes and adapts third-party software:
    tokenizer handling, GGUF metadata reading, and the radix prefix-cache
    bookkeeping) are adapted from FreeToken. Adapted files carry a header
    noting their FreeToken origin.
+
+3. BigRabbit — Apache License 2.0
+   Modifications Copyright 2026 Froot Lab @ UMD, Prof. Lin Yang @ UCLA
+   https://github.com/ProjectDMX/BigRabbit (revision 6f383bf)
+   python/bwr/safety/, python/bwr/engine/aimd.py, python/bwr/agents.py and
+   python/bwr/server/{safety,responses_api,xml_calls}.py are ported or adapted
+   from it, as noted in each file. xml_calls.py follows qwen4_detector.py from
+   Qwen/Qwen4-35B-A3B (Apache License 2.0). BigRabbit is itself derived from
+   FreeToken.
+
+Qwen4 Metal kernels: oMLX and MLX
+---------------------------------
+python/bwr/engine/qwen4_kernels.py, qwen4_moe_kernels.py and qwen4_linear_kernel.py contain Metal
+sources adapted from oMLX 0.8.5 (https://github.com/jundot/omlx), Apache License 2.0; the licence
+text is in vendor/LICENSE.omlx-Apache-2.0. Each file names its sources and what was changed.
+oMLX in turn credits mlx-serve and the mlxfast-challenge for the linear-attention kernel.
+The layer dispatch schedule in python/bwr/engine/mlx_qwen4.py also follows oMLX.
+
+Their quantized matrix-vector loops follow MLX (https://github.com/ml-explore/mlx):
+
+  MIT License. Copyright (c) 2023 Apple Inc.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+  associated documentation files (the "Software"), to deal in the Software without restriction,
+  including without limitation the rights to use, copy, modify, merge, publish, distribute,
+  sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or
+  substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+  NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+  NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+  DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+  OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

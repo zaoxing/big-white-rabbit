@@ -13,6 +13,8 @@ Apple's [MLX](https://github.com/ml-explore/mlx) framework, with the original
 > Metal path in-harness, single-stream plain decode); `--engine metal` keeps
 > the llama.cpp path with speculation, prefix caching, and MoE residency.
 > Expert residency control exists; no prefetch policy or semantic KV caching yet.
+> Request monitoring and tool-call review are ported from
+> [BigRabbit](https://github.com/ProjectDMX/BigRabbit) ([SAFETY.md](SAFETY.md)).
 
 ## Architecture
 
@@ -105,10 +107,27 @@ print(a.messages.create(
 |---|---|
 | `POST /v1/chat/completions` | OpenAI (streaming + tools) |
 | `POST /v1/messages` | Anthropic Messages (streaming + tools) |
+| `POST /v1/responses` | OpenAI Responses, stateless (streaming + tools); what Codex speaks |
+| `POST /v1/completions` | OpenAI raw-prompt completions (streaming) |
+| `POST /v1/messages/count_tokens` | Anthropic |
 | `GET /v1/models`, `GET /health` | — |
+| `GET /v1/stats` | live counters, latency percentiles, memory; read by `bwr monitor` |
+| `/v1/safety/*` | reviews of tool calls and replies, with a plan loaded ([SAFETY.md](SAFETY.md)) |
 
 Both surfaces share one prompt format and one tool-call parser: the client's choice of
 API never reaches the model, which sees only the format its chat template was trained on.
+
+**Thinking** is off unless a request turns it on (MLX backend): `reasoning_effort` or
+`chat_template_kwargs.enable_thinking` on chat, `reasoning.effort` on Responses,
+`thinking: {"type": "enabled"}` on Messages. The trace comes back in the protocol's own field
+(`reasoning_content`, a `reasoning` item, a `thinking` block), never inside the answer. Any effort
+but `none` means "think"; there is no budget.
+
+```bash
+bwr monitor                  # live throughput, latency, memory
+bwr launch codex             # or claude, opencode: run a coding agent against this server
+bwr launch claude --dry-run  # show the command; the agent's own config is never written
+```
 
 On `--engine metal`, `--n-seq-max` is how many requests decode concurrently. With the
 default split KV buffer each sequence gets `ctx-size / n-seq-max` tokens of context, so
@@ -164,9 +183,11 @@ bwr tune --engine mlx -m models/Qwen3.8-27B-Uncensored-MLX-4bit/4-bit --depths o
 | `ModelParams(expert_weights="cpu")` | MoE expert weights on CPU (metal) | Residency knob only — no prefetch policy yet |
 | `bwr host` / `--no-adapt` | Host RAM fit for `n_ctx` | Auto-clamp down ladder as above; explicit wins, `--no-adapt` disables |
 | `--kv-type f16\|q8_0\|q4_0` | Metal KV cache tensor type (llama.cpp `type_k`/`type_v`) | A context-length lever, not a speed one: q8_0 halves and q4_0 quarters KV bytes per token, so the same RAM holds a longer context. Measured on the 30B MoE GGUF (2026-10-10, speculation off): decode `−7%` (q4_0) to `−10%` (q8_0) against f16, concurrent aggregate within noise. Needs flash attention (refused otherwise). The MLX backend's equivalent is `--mlx-kv-bits` |
-| `--mlx-prefix-cache` | MLX prompt cache: exact repeats and extensions | A repeat prompt skips prefill: 2308-tok repeat measured **28.1s → 70ms** TTFT. A prompt that **extends** a cached one prefills only the new part, and a finished request stores its prompt + answer, so the next turn of a chat pays only for the new message (2026-10-10). Extension only, never truncation: the hybrid models' recurrent state cannot be cut back. **No decode cost** since the loop was pipelined (was ~8%); needs prompts over `prefix_cache_min_tokens` (256). Sampled repeats draw their own first token from the stored logits |
+| `--mlx-prefix-cache` | MLX prompt cache: exact repeats and extensions | A repeat prompt skips prefill: 2308-tok repeat measured **28.1s → 70ms** TTFT. A prompt that **extends** a cached one prefills only the new part, and a finished request stores its prompt + answer, so the next turn of a chat pays only for the new message (2026-10-10). A prompt that only **shares its beginning** with a cached one reuses that part too: plain-attention models cut the copy back, and hybrid models, whose recurrent state cannot be cut, keep a separate snapshot at the end of the system prompt. **No decode cost** since the loop was pipelined (was ~8%); needs prompts over `prefix_cache_min_tokens` (256). Sampled repeats draw their own first token from the stored logits |
 | `--model-dir DIR` | Multi-model pool: lazy load + LRU eviction | Instead of `-m`; nothing loads until a request names a model. See below |
-| `--mlx-batch` | Continuous batching (MLX) | Concurrent requests decode in one batched step. Output-identical. Aggregate throughput only **~1.16x** at 4 concurrent (MLX's quantized kernel does not amortise rows), but the last request's **first token arrives ~5x sooner** (11.9s → 2.3s). Latency feature, not a throughput one. Composes with `--mlx-prefix-cache`: a cached prompt skips prefill and still batches (399x TTFT measured while batched). Forces f16 KV: `mlx_kv_bits` is ignored with a warning, since mlx-lm has no batched `QuantizedKVCache` — that costs KV memory, not speed |
+| `--mlx-batch` | Continuous batching (MLX) | Concurrent requests decode in one batched step. Output-identical. A long prompt joins in 512-token chunks between decode steps: on the 30B MoE a 2,892-token join paused the running streams for 1.1 s at worst instead of 6.0 s, with its own first token no later. Aggregate throughput only **~1.16x** at 4 concurrent (MLX's quantized kernel does not amortise rows), but the last request's **first token arrives ~5x sooner** (11.9s → 2.3s). Latency feature, not a throughput one. Composes with `--mlx-prefix-cache`: a cached prompt skips prefill and still batches (399x TTFT measured while batched). Forces f16 KV: `mlx_kv_bits` is ignored with a warning, since mlx-lm has no batched `QuantizedKVCache` — that costs KV memory, not speed |
+| `--safety-config PLAN` | Probes, attention tracing and tool-call review (MLX) | ~1% of decode; needs probes calibrated for the model. See [SAFETY.md](SAFETY.md) |
+| `--concurrency-control aimd` | With `--mlx-batch`: search for the batch width that decodes fastest, up to `--n-seq-max`; queue or park the rest | Off for a reason: on the 30B MoE wider was always faster (66 tok/s at 1 row, 103 at 4, 126 at 8), so the search found the ceiling and cost ~13% getting there (109 tok/s over 30 s). For loads where a wide batch stops paying |
 | `--mlx-mtp` | MTP-head speculation (MLX) | Output-identical but **slower** on mlx-lm 0.31.3 — the trunk forward is linear in rows. Off for a reason; see `SPEC-mlx-mtp-draft.md` |
 
 ## Multi-model pool & web UI
@@ -220,6 +241,37 @@ run leaves nothing behind. Delete the file to go back to the shared
 `--ctx-size`.
 Measured here: SmolLM2-360M reaches its full native 8192 in 9.2 s, 2905 tok/s
 prefill. Details in `python/bwr/server/ctxbench.py`.
+
+## Qwen4
+
+`Qwen4-35B-A3B` runs on the MLX backend, text only. Its layers are on mlx-lm's main branch and in
+no release up to 0.32.2, so install that first; `engine/mlx_qwen4.py` supplies the `qwen4_moe` name
+it still lacks. Tested at this commit:
+
+```bash
+pip install 'mlx-lm @ git+https://github.com/ml-explore/mlx-lm@bd0c171d51c5791b9640688ae23b915cf3fdf4b5'
+hf download mlx-community/Qwen4-35B-A3B-4bit-text --local-dir models/Qwen4-35B-A3B-4bit-text   # 29 GiB
+bwr serve --engine mlx -m models/Qwen4-35B-A3B-4bit-text --mlx-prefix-cache -c 32768
+```
+
+Through `bwr serve` on an M1 Max with 64 GB, next to oMLX 0.8.5 on the same weights (two alternating
+runs each):
+
+| | bwr | oMLX |
+|---|---|---|
+| Decode, one request | 67-71 tok/s | 69 tok/s |
+| Four requests at once, prompts included | 97-99 tok/s | 102 tok/s |
+| First token, new 3.4k-token prompt | 7.1 s | 6.6 s |
+| First token, new 14.7k-token prompt | 28.7 s | 29.4 s |
+
+`--mlx-ngram-ssd` leaves the model's n-gram tables on the SSD: 18.4 GiB loaded instead of 29.1, the
+same answers, about 5% slower decoding and, with nothing cached by macOS, about 10% slower prompts.
+
+Short steps run on Metal kernels adapted from oMLX (`speed_up` in `engine/mlx_qwen4.py`; see
+[NOTICE](NOTICE)), each checked against mlx-lm's operations at load and skipped if it disagrees. They
+round differently from mlx-lm, so a long answer can diverge from its wording where two tokens are
+nearly tied; loss over 499 tokens of text was the same (2.012 against 2.011). The same goes for
+batched against unbatched answers.
 
 ## License
 

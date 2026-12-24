@@ -64,9 +64,10 @@ class ToolResultBlockParam(BaseModel):
 
 
 class MessageParam(BaseModel):
-    # Anthropic messages carry only user/assistant. `system` is top-level, and tool
-    # results arrive as a USER message whose content holds tool_result blocks.
-    role: Literal["user", "assistant"]
+    # Tool results arrive as a USER message whose content holds tool_result blocks.
+    # `system` is normally top-level, but Claude Code also sends it in the list; such
+    # turns are folded into the system prompt (anthropic_api._system_prompt).
+    role: Literal["user", "assistant", "system"]
     content: str | list[dict[str, Any]]
 
 
@@ -112,6 +113,10 @@ class MessagesRequest(BaseModel):
     tools: list[ToolParam] | None = None
     tool_choice: ToolChoiceParam | dict[str, Any] | None = None
     metadata: dict[str, Any] | None = None
+    # {"type": "enabled", "budget_tokens": N}. Only "enabled" switches the trace on;
+    # "adaptive" leaves it to the server, whose default is off. The budget is not
+    # enforced: the served templates offer a switch, not a limit.
+    thinking: dict[str, Any] | None = None
 
     # Out-of-range top_k must be a 4xx naming the field, not a TypeError from inside
     # engine admission. (This surface has no `seed`; the Messages API does not define
@@ -125,6 +130,14 @@ class MessagesRequest(BaseModel):
 class TextBlock(BaseModel):
     type: Literal["text"] = "text"
     text: str
+
+
+class ThinkingBlock(BaseModel):
+    type: Literal["thinking"] = "thinking"
+    thinking: str
+    # Anthropic signs traces so they can be replayed to it. There is nothing to sign
+    # here, but the SDK requires the field.
+    signature: str = ""
 
 
 class ToolUseBlock(BaseModel):
@@ -143,7 +156,7 @@ class MessagesResponse(BaseModel):
     id: str = Field(default_factory=new_message_id)
     type: Literal["message"] = "message"
     role: Literal["assistant"] = "assistant"
-    content: list[TextBlock | ToolUseBlock]
+    content: list[ThinkingBlock | TextBlock | ToolUseBlock]
     model: str
     # "end_turn" | "max_tokens" | "stop_sequence" | "tool_use"
     stop_reason: str | None = None
@@ -181,12 +194,17 @@ class MessageStartEvent(BaseModel):
 class ContentBlockStartEvent(BaseModel):
     type: Literal["content_block_start"] = "content_block_start"
     index: int
-    content_block: TextBlock | ToolUseBlock
+    content_block: ThinkingBlock | TextBlock | ToolUseBlock
 
 
 class TextDelta(BaseModel):
     type: Literal["text_delta"] = "text_delta"
     text: str
+
+
+class ThinkingDelta(BaseModel):
+    type: Literal["thinking_delta"] = "thinking_delta"
+    thinking: str
 
 
 class InputJsonDelta(BaseModel):
@@ -197,7 +215,7 @@ class InputJsonDelta(BaseModel):
 class ContentBlockDeltaEvent(BaseModel):
     type: Literal["content_block_delta"] = "content_block_delta"
     index: int
-    delta: TextDelta | InputJsonDelta
+    delta: TextDelta | ThinkingDelta | InputJsonDelta
 
 
 class ContentBlockStopEvent(BaseModel):

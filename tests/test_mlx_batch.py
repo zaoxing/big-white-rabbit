@@ -181,8 +181,8 @@ def test_incremental_join_matches_mlx_lm_merge():
                 for x, y in zip(ref.cache, inc.cache)
             )
         else:
-            rk, _, ro, rp = ref.state
-            ik, _, io, ip = inc.state
+            rk, ro, rp = ref.keys, ref.offset, ref.left_padding
+            ik, io, ip = inc.keys, inc.offset, inc.left_padding
             same = (
                 rk.shape == ik.shape
                 and ro.tolist() == io.tolist()

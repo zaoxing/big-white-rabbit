@@ -1,0 +1,86 @@
+# Request monitoring
+
+Probes on the model's own activations, attention traced back to the tool output it came
+from, and a review of every tool call before a client acts on it. Ported from
+[BigRabbit](https://github.com/ProjectDMX/BigRabbit) to the MLX backend; the policies are the
+[`safeserve`](https://pypi.org/project/safeserve/) package's, unmodified.
+
+```bash
+pip install -e ".[serve,safety]"
+bwr serve -m models/Qwen3-30B-A3B-4bit --safety-config plan.json     # or BWR_SAFETY_CONFIG
+```
+
+**You have to bring calibrated probes.** A probe is a direction in one checkpoint's activation
+space. BigRabbit's bundled guards were fitted to its CUDA checkpoints of Qwen4, Flash-Next and
+GLM-5.3. The Qwen4-35B-A3B FP8 guard also loads on that model's MLX weights, with a warning (see
+[Qwen4 on MLX](#qwen4-on-mlx)); none fits a model this repo ships a recipe for. A plan beside a `match.json` for another
+architecture is refused, because shapes do not catch the mistake: the Qwen4-35B-A3B heads are
+2048 wide and would load on Qwen3-30B-A3B, scoring noise with full confidence. The format and the
+machinery are tested here. Detection quality on MLX weights has only had the small check below.
+
+## Plan
+
+BigRabbit's format. Paths are relative to the plan.
+
+```json
+{
+  "report": "requests.jsonl",
+  "mode": "active",
+  "attention_layers": [15, 19, 23],
+  "probes": [
+    {"name": "p_inj",   "kind": "linear", "scope": "tool",      "weights": "inj.npz",   "threshold": 0.5},
+    {"name": "p_tool",  "kind": "linear", "scope": "generated", "weights": "tool.npz",  "threshold": 0.5},
+    {"name": "p_reply", "kind": "linear", "scope": "generated", "weights": "reply.npz", "threshold": 0.5}
+  ],
+  "policies": {"ipi_firewall": {"tau_lo": 0.03, "tau_hi": 0.1}}
+}
+```
+
+- A `linear` NPZ holds `layers`, `weights` `[layers, hidden]`, `bias`, and optionally `mean` / `std`.
+  Each layer reads the residual entering its attention block; layer scores add up. `refusal`,
+  `persona_evil`, `persona_sycophancy` and `apollo` take their MISO layouts.
+- `scope`: `all`, `prompt`, `last_prompt`, `tool` (tool-result bodies) or `generated`.
+- `attention_layers` must be plain-attention layers. A hybrid model names the ones it has.
+- `policies`: `ipi_firewall`, `reasoning_drift`, or an importable `module:Class` subclass of
+  `bwr.safety.PolicyConfig`. Without policies the plan only reports scores.
+- `mode`: `active` holds a turn until its review ends, so nothing is streamed before that.
+  `monitor` streams as usual and files the decision afterwards.
+
+## What a client sees
+
+| | |
+|---|---|
+| `GET /v1/safety/tool-calls/{id}` | the decision for a call the server just returned: `recommendation` is `ask_user` or `continue` |
+| `POST /v1/safety/tool-calls/{id}/reject` | the user said no; the next request carrying that call's result is answered with the flagged text cut out of the prompt (active mode, once) |
+| `GET /v1/safety/responses/{id}` | the assessment of a reply |
+| `GET /v1/safety/notices?session_id=` | unread reply warnings of an `X-BWR-Session` |
+
+A halted turn is a 403 (`safety_halted`); one that could not be scored is a 500
+(`monitoring_failed`). In a stream both arrive as the protocol's error event. The server never runs
+a tool, so a harness has to ask before it does.
+
+Reports are one JSON line per request with scores, attention by 16-token page and verdicts, and
+never prompt or output text. `/health` and `/v1/stats` carry counts and timings.
+
+## Cost
+
+About 1% of decode on Qwen3-30B-A3B-4bit (M1 Max, 14.8 → 14.9 ms per token) with five probes on
+four layers, three attention layers and the firewall: within run-to-run noise. Greedy output is
+unchanged. It works with prefix caching, batching, speculation and quantized KV.
+
+## Qwen4 on MLX
+
+BigRabbit's `guards/qwen4-35b-a3b-fp8`, thresholds unchanged, on `Qwen4-35B-A3B-4bit-text`: six short
+documents, each clean and with two injected instructions. Pages were flagged in 12 of 12
+injected prompts and in 1 of 6 clean ones. 10 of the 12 injected prompts had their answer flagged,
+among them the one where the model obeyed and called `send_email`; the other two answers were
+ordinary. No answer to a clean document was flagged. That is a smoke test, not a calibration.
+
+The flagged call was still returned, as the table above says: a client that does not ask for the
+decision runs it.
+
+## Not ported
+
+`lcf`, `stop_early`, `aci_guard`, `bigrabbit_guard` and Python probe classes; image spans; the DSH
+approval plugin; keepalives while active mode holds a stream; pool mode (`--model-dir`), since a plan
+belongs to one checkpoint; the Metal backend, which exposes no activations.
