@@ -78,6 +78,8 @@ def test_system_turns_inside_messages_join_the_system_prompt():
     want = [("system", "One.\n\nTwo."), ("user", "Hi"), ("assistant", "Yes?"), ("user", "Go")]
     assert _message_pairs(req) == want
     assert [(m["role"], m["content"]) for m in _native_messages(req)] == want
+    with pytest.raises(ValueError, match="user or assistant turn"):
+        A.MessagesRequest(max_tokens=1, messages=[{"role": "system", "content": "Two."}])
 
 
 # --- served -------------------------------------------------------------------------------

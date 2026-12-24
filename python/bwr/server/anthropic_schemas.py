@@ -118,6 +118,15 @@ class MessagesRequest(BaseModel):
     # enforced: the served templates offer a switch, not a limit.
     thinking: dict[str, Any] | None = None
 
+    @field_validator("messages")
+    @classmethod
+    def _someone_speaks(cls, messages: list[MessageParam]) -> list[MessageParam]:
+        # System turns move into the system prompt; with nothing else there is no turn
+        # to answer. An empty list is the route's own 400.
+        if messages and all(m.role == "system" for m in messages):
+            raise ValueError("messages must include a user or assistant turn")
+        return messages
+
     # Out-of-range top_k must be a 4xx naming the field, not a TypeError from inside
     # engine admission. (This surface has no `seed`; the Messages API does not define
     # one, and an unknown field is ignored, so it never reaches the sampler.)
