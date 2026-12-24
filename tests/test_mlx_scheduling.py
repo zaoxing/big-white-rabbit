@@ -56,6 +56,7 @@ def test_chunks_cover_the_range_and_break_at_the_cut():
     n = module._PREFILL_CHUNK
     assert list(_chunks(0, 2 * n + 1)) == [(0, n), (n, 2 * n), (2 * n, 2 * n + 1)]
     assert list(_chunks(0, n, 5)) == [(0, 5), (5, n)]
+    assert list(_chunks(0, 5000, 100, module._SOLO_CHUNK)) == [(0, 100), (100, 2148), (2148, 4196), (4196, 5000)]
     assert list(_chunks(7, 9, 5)) == [(7, 9)] and list(_chunks(3, 3)) == []
 
 
@@ -100,6 +101,19 @@ def test_streams_keep_moving_while_a_long_prompt_joins(monkeypatch):
     whole, a_whole, b_whole, _ = run(1 << 30)
     assert len(whole) == 1  # what a join used to be: one step, however long the prompt
     assert b == b_whole and a[:20] == a_whole[:20]
+
+
+def test_weights_are_wired_only_while_a_long_prompt_is_read(monkeypatch):
+    limits = []
+    monkeypatch.setattr(mx, "set_wired_limit", limits.append)
+    with module._pinned(module._SOLO_CHUNK):
+        assert limits == []
+    with module._pinned(9999), module._pinned(9999):  # two engines
+        assert len(limits) == 1 and limits[0] > 0
+    assert limits[1:] == [0]
+    with pytest.raises(RuntimeError), module._pinned(9999):
+        raise RuntimeError
+    assert limits[-1] == 0 and len(limits) == 4
 
 
 @needs_model

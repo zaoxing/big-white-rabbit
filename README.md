@@ -254,14 +254,15 @@ hf download mlx-community/Qwen4-35B-A3B-4bit-text --local-dir models/Qwen4-35B-A
 bwr serve --engine mlx -m models/Qwen4-35B-A3B-4bit-text --mlx-prefix-cache -c 32768
 ```
 
-Through `bwr serve` on an M1 Max with 64 GB, next to oMLX 0.8.5 on the same weights (medians of 2-3
-short runs, speeds drift by 10% or more between runs):
+Through `bwr serve` on an M1 Max with 64 GB, next to oMLX 0.8.5 on the same weights (two alternating
+runs each):
 
 | | bwr | oMLX |
 |---|---|---|
-| Decode, one request | 65 tok/s | 68 tok/s |
-| Four requests at once, prompts included | 91 tok/s | 99 tok/s |
-| First token, new 3.4k-token prompt | 9.3 s | 6.7 s |
+| Decode, one request | 67-71 tok/s | 69 tok/s |
+| Four requests at once, prompts included | 97-99 tok/s | 102 tok/s |
+| First token, new 3.4k-token prompt | 7.1 s | 6.6 s |
+| First token, new 14.7k-token prompt | 28.7 s | 29.4 s |
 
 `--mlx-ngram-ssd` leaves the model's n-gram tables on the SSD: 18.4 GiB loaded instead of 29.1, the
 same answers, about 5% slower decoding and, with nothing cached by macOS, about 10% slower prompts.

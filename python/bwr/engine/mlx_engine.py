@@ -21,9 +21,11 @@ at ``import bwr`` time.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
 from typing import Any
@@ -65,9 +67,12 @@ def _mx():
     return mx
 
 
-# Prefill chunking mirrors mlx-lm's own default: bound transient activation
-# memory no matter how long the prompt is.
+# Prefill chunking bounds transient activation memory no matter how long the
+# prompt is. A chunk is also how long running streams wait for a joining
+# prompt, hence the small one; with nobody waiting the large one (mlx-lm's own
+# default) reads 13% faster on the 30B and 35% on Qwen4.
 _PREFILL_CHUNK = 512
+_SOLO_CHUNK = 2048
 # Prompt tokens a batching step may prefill while other requests are decoding.
 _JOIN_BUDGET = _PREFILL_CHUNK
 # Auto-fallback: stop drafting for a request past this many drafted tokens
@@ -98,14 +103,46 @@ def _can_rewind(cache: list) -> bool:
     return all(type(c) in (KVCache, QuantizedKVCache) for c in cache)
 
 
-def _chunks(start: int, end: int, cut: int = 0) -> Iterable[tuple[int, int]]:
+def _chunks(
+    start: int, end: int, cut: int = 0, size: int = _PREFILL_CHUNK
+) -> Iterable[tuple[int, int]]:
     """Prefill ranges over [start, end), with a boundary at `cut` if it lies inside."""
     while start < end:
-        stop = min(start + _PREFILL_CHUNK, end)
+        stop = min(start + size, end)
         if start < cut < stop:
             stop = cut
         yield start, stop
         start = stop
+
+
+_pins: list[int] = []  # prompt lengths being read, over all engines
+_pins_lock = threading.Lock()
+
+
+@contextmanager
+def _pinned(tokens: int) -> Iterator[None]:
+    """Keep the weights wired for the GPU while `tokens` of prompt are read.
+
+    macOS unwires buffers the GPU has not touched for a moment, and a chunk takes
+    longer than that: Qwen4's 10 GiB of tables cost 0.3 s to wire again for every
+    chunk. Only for prompts of several chunks: wiring itself takes 0.2 s, and wired
+    memory is lost to other apps. The limit is process-wide, so engines share it.
+    """
+    mx = _mx()
+    if tokens <= _SOLO_CHUNK or not mx.metal.is_available():
+        yield
+        return
+    with _pins_lock:
+        _pins.append(tokens)
+        if len(_pins) == 1:
+            mx.set_wired_limit(int(mx.device_info()["max_recommended_working_set_size"]))
+    try:
+        yield
+    finally:
+        with _pins_lock:
+            _pins.remove(tokens)
+            if not _pins:
+                mx.set_wired_limit(0)
 
 
 def _load_monitor(path: str, model: Any, tokenizer: Any) -> Any:
@@ -924,24 +961,25 @@ class MLXEngine:
         logits = hidden = None
         observed: list = []
         cut = 0 if start else self._shared_cut(tokens)
-        for i, end in _chunks(start, len(tokens), cut):
-            chunk = list(tokens[i:end])
-            if mtp is None:
-                logits = self._forward([rid], mx.array(chunk)[None], cache, prefill=True)
+        with _pinned(len(tokens) - start):
+            for i, end in _chunks(start, len(tokens), cut, _SOLO_CHUNK):
+                chunk = list(tokens[i:end])
+                if mtp is None:
+                    logits = self._forward([rid], mx.array(chunk)[None], cache, prefill=True)
+                    observed += self._observed()
+                    if end == cut:
+                        self._store_shared(rid, tokens[:cut], cache)
+                    continue
+                logits, hidden = self._trunk_forward(
+                    rid, mx.array(chunk)[None], cache, prefill=True
+                )
                 observed += self._observed()
-                if end == cut:
-                    self._store_shared(rid, tokens[:cut], cache)
-                continue
-            logits, hidden = self._trunk_forward(
-                rid, mx.array(chunk)[None], cache, prefill=True
-            )
-            observed += self._observed()
-            # Pairs for this chunk's positions; the final position of the
-            # whole sequence has no successor yet, so it is left for propose.
-            nxt = list(tokens[i + 1 : i + len(chunk) + 1])
-            if nxt:
-                mtp.accept(mcache, hidden[:, : len(nxt), :], nxt)
-        mx.eval(logits, *observed)
+                # Pairs for this chunk's positions; the final position of the
+                # whole sequence has no successor yet, so it is left for propose.
+                nxt = list(tokens[i + 1 : i + len(chunk) + 1])
+                if nxt:
+                    mtp.accept(mcache, hidden[:, : len(nxt), :], nxt)
+            mx.eval(logits, *observed)
         self._caches[rid] = cache
         self._cache_tokens[rid] = list(tokens)
         if mtp is not None:
@@ -1337,8 +1375,8 @@ class MLXEngine:
         """Run up to `budget` tokens of a joiner's prompt (None: all of it).
 
         Returns `((cache, first token), spent)` once the prompt is done, else
-        `(None, spent)`. The chunks are the ones an unbroken prefill would run, so
-        interleaving changes when a prompt is computed and never what it computes.
+        `(None, spent)`. Streams wait for one small chunk at a time; without a budget
+        nobody waits and the chunks are large. The sizes only differ in rounding.
         """
         mx = _mx()
         rid, prompt = req.request_id, req.prompt
@@ -1358,30 +1396,32 @@ class MLXEngine:
             self._joining[rid] = state
         cache, done, cut = state
         spent = 0
-        for i, end in _chunks(done, len(prompt), cut):
-            # A chunk is never split (see above), so a whole budget always buys one and
-            # what is left of it buys only a prompt short enough to fit.
-            if budget is not None and end - i > budget - spent and (spent or budget < _JOIN_BUDGET):
-                break
-            logits = self._forward([rid], mx.array(prompt[i:end])[None], cache, prefill=True)
-            observed = self._observed()
-            spent += end - i
-            state[1] = end
-            if end < len(prompt):
-                # The state, not the logits: nobody reads those, and they cost a full
-                # vocabulary projection per token.
-                mx.eval([c.state for c in cache], *observed)
-                if end == cut:
-                    self._store_shared(rid, prompt[:cut], cache)
-                continue
-            mx.eval(logits, *observed)
-            token = self._sample_row(req, logits[0, -1])
-            if caching:
-                # Snapshot BEFORE the join: once merged the cache is batched, and a
-                # batched snapshot could not be restored into another batch.
-                self._prefix_insert(req, cache, token, logits[0, -1])
-            del self._joining[rid]
-            return (cache, token), spent
+        size = _SOLO_CHUNK if budget is None else _PREFILL_CHUNK
+        with _pinned(len(prompt) - done if budget is None else 0):
+            for i, end in _chunks(done, len(prompt), cut, size):
+                # A chunk is never split (see above), so a whole budget always buys one and
+                # what is left of it buys only a prompt short enough to fit.
+                if budget is not None and end - i > budget - spent and (spent or budget < _JOIN_BUDGET):
+                    break
+                logits = self._forward([rid], mx.array(prompt[i:end])[None], cache, prefill=True)
+                observed = self._observed()
+                spent += end - i
+                state[1] = end
+                if end < len(prompt):
+                    # The state, not the logits: nobody reads those, and they cost a full
+                    # vocabulary projection per token.
+                    mx.eval([c.state for c in cache], *observed)
+                    if end == cut:
+                        self._store_shared(rid, prompt[:cut], cache)
+                    continue
+                mx.eval(logits, *observed)
+                token = self._sample_row(req, logits[0, -1])
+                if caching:
+                    # Snapshot BEFORE the join: once merged the cache is batched, and a
+                    # batched snapshot could not be restored into another batch.
+                    self._prefix_insert(req, cache, token, logits[0, -1])
+                del self._joining[rid]
+                return (cache, token), spent
         return None, spent
 
     def _step_batch(self) -> list[StepOutput]:
