@@ -14,13 +14,14 @@ from .common import sse_response
 from .generation import Admitted, events
 from .reasons import FINISH_REASONS
 from .safety import SafetyStopped
-from .schemas import ChatCompletionRequest, _rid
+from .schemas import ChatCompletionRequest, StreamOptions, _rid, usage_payload
 
 
 class CompletionRequest(BaseModel):
     prompt: str | list[str]
     model: str | None = None
     stream: bool = False
+    stream_options: StreamOptions | None = None
     max_tokens: int | None = None
     temperature: float | None = None
     top_p: float | None = None
@@ -73,13 +74,19 @@ def register_completions_routes(
             }
 
         if req.stream:
+            counted = req.stream_options is not None and req.stream_options.include_usage
+            pending = {"usage": None} if counted else {}
+
             async def frames() -> AsyncIterator[bytes]:
                 try:
                     if req.echo:
-                        yield _data(body(prompt, None))
+                        yield _data(body(prompt, None) | pending)
                     async for event in source:
                         reason = FINISH_REASONS.get(event.done, "stop") if event.done else None
-                        yield _data(body(event.text, reason))
+                        yield _data(body(event.text, reason) | pending)
+                        if event.done and counted:
+                            yield _data(body("", None) | {
+                                "choices": [], "usage": usage_payload(adm.n_prompt, event.n_completion)})
                 except SafetyStopped as exc:
                     yield _data({"error": exc.body})
                 yield b"data: [DONE]\n\n"
@@ -94,8 +101,7 @@ def register_completions_routes(
                 reason, n_completion = FINISH_REASONS.get(event.done, "stop"), event.n_completion
         return {
             **body("".join(parts), reason),
-            "usage": {"prompt_tokens": adm.n_prompt, "completion_tokens": n_completion,
-                      "total_tokens": adm.n_prompt + n_completion},
+            "usage": usage_payload(adm.n_prompt, n_completion),
         }
 
 

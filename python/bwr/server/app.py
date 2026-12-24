@@ -75,6 +75,7 @@ from .schemas import (
     ToolCallDelta,
     Usage,
     _rid,
+    usage_payload,
 )
 from .stats import ServerStats, runtime_report
 from .tools import (
@@ -696,6 +697,7 @@ def build_app(
                         turn=turn,
                         thinking=adm.thinking,
                         prompt=adm.prompt,
+                        include_usage=bool(req.stream_options and req.stream_options.include_usage),
                     ),
                 )
 
@@ -905,8 +907,11 @@ async def _sse(
     turn: SafetyTurn | None = None,
     thinking: bool = False,
     prompt: str = "",
+    include_usage: bool = False,
 ) -> AsyncIterator[bytes]:
     """Emit OpenAI-shaped SSE frames, then `[DONE]`.
+
+    `include_usage` adds OpenAI's last chunk, with the token counts and no choices.
 
     `on_finished` runs in the finally, after the engine slot is released: it
     is how the handler's in-flight bracket on the pool closes for a stream,
@@ -938,6 +943,8 @@ async def _sse(
         # finish_reason is re-added explicitly below because OpenAI *does* send it as
         # null on every non-final chunk, and some clients switch on its presence.
         payload = chunk.model_dump(exclude_none=True)
+        if include_usage:
+            payload["usage"] = None
         for ch in payload["choices"]:
             ch.setdefault("finish_reason", None)
             ch.setdefault("delta", {})
@@ -1014,6 +1021,10 @@ async def _sse(
                 yield frame(ChunkChoice(delta=Delta(), finish_reason=reason))
             if hit:
                 break  # `release` in the finally cancels whatever is still in flight
+        if include_usage and completed:
+            last = ChatCompletionChunk(id=completion_id, model=model_name, choices=[])
+            payload = {**last.model_dump(), "usage": usage_payload(n_prompt, n_completion)}
+            yield f"data: {json.dumps(payload)}\n\n".encode()
         yield b"data: [DONE]\n\n"
     except SafetyStopped as exc:
         # The 200 is long gone; an `error` object is how OpenAI's clients learn of a

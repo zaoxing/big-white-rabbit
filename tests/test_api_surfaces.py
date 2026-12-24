@@ -143,6 +143,23 @@ def test_count_tokens_counts_what_messages_sends(client):
     assert counted == sent > 0
 
 
+@needs_model
+def test_streams_count_tokens_when_asked(client):
+    options = {"stream": True, "stream_options": {"include_usage": True}}
+    for path, prompt in (
+        ("/v1/chat/completions", {"messages": [{"role": "user", "content": "Count to nine."}]}),
+        ("/v1/completions", {"prompt": "one two three"}),
+    ):
+        body = {**prompt, "max_tokens": 6, "temperature": 0}
+        usage = client.post(path, json=body).json()["usage"]
+        assert usage["completion_tokens"] == 6
+        *chunks, last = events(client.post(path, json={**body, **options}))
+        assert last["usage"] == usage and last["choices"] == [] and last["id"] == chunks[0]["id"]
+        assert all(c["usage"] is None and c["choices"] for c in chunks)
+        assert chunks[-1]["choices"][0]["finish_reason"] == "length"
+        assert not any("usage" in c for c in events(client.post(path, json={**body, "stream": True})))
+
+
 def test_responses_stream_and_body_agree(client):
     body = {"input": "Say hello in one word.", "max_output_tokens": 30, "temperature": 0}
     whole = client.post("/v1/responses", json=body).json()

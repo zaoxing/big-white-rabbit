@@ -166,6 +166,10 @@ class ChatMessage(BaseModel):
     tool_call_id: str | None = None
 
 
+class StreamOptions(BaseModel):
+    include_usage: bool = False
+
+
 class ChatCompletionRequest(BaseModel):
     messages: list[ChatMessage]
     model: str | None = None
@@ -189,6 +193,7 @@ class ChatCompletionRequest(BaseModel):
     # "none" means "think": the served templates have a switch, not a dial.
     reasoning_effort: str | None = None
     chat_template_kwargs: dict[str, Any] | None = None
+    stream_options: StreamOptions | None = None
 
     # Range-checked here so an out-of-range value is a 4xx naming the field rather than a
     # TypeError raised inside engine admission. See validate_seed / validate_top_k.
@@ -232,6 +237,11 @@ class Usage(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
+
+
+def usage_payload(n_prompt: int, n_completion: int) -> dict[str, int]:
+    return Usage(prompt_tokens=n_prompt, completion_tokens=n_completion,
+                 total_tokens=n_prompt + n_completion).model_dump()
 
 
 class FunctionCall(BaseModel):
