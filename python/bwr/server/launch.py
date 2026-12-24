@@ -62,6 +62,8 @@ def serve(
     model_dir: str | None = None,
     preload: str | None = None,
     mlx_batch: bool = False,
+    mlx_concurrency: str = "off",
+    mlx_ngram_ssd: bool = False,
     mlx_mtp: bool = False,
     mlx_mtp_depth: int = 0,
     prefix_cache: bool = False,
@@ -71,6 +73,7 @@ def serve(
     ssd_hotlist: bool = False,
     ssd_hotlist_k: int = 32,
     ssd_hotlist_bytes: int | None = None,
+    safety_config: str | None = None,
     engine: str = "metal",
 ) -> None:
     import uvicorn
@@ -95,6 +98,8 @@ def serve(
         mlx_prefix_cache_size=mlx_prefix_cache_size,
         mlx_kv_bits=mlx_kv_bits,
         mlx_batch=mlx_batch,
+        mlx_concurrency=mlx_concurrency,
+        mlx_ngram_ssd=mlx_ngram_ssd,
         mlx_mtp=mlx_mtp,
         mlx_mtp_depth=mlx_mtp_depth,
         prefix_cache=prefix_cache,
@@ -104,6 +109,7 @@ def serve(
         ssd_hotlist=ssd_hotlist,
         ssd_hotlist_k=ssd_hotlist_k,
         ssd_hotlist_bytes=ssd_hotlist_bytes,
+        safety_config=safety_config,
         engine=engine,
     )
     if model_dir is not None:

@@ -112,6 +112,16 @@ class EngineConfig:
     # hits are taken on admission). mlx_kv_bits is downgraded to f16 with a
     # warning, not refused: mlx-lm has no batched QuantizedKVCache.
     mlx_batch: bool = False
+    # Adaptive batch width (engine/aimd.py): "aimd" searches for the number of
+    # rows that decodes fastest, up to n_seq_max, and queues or parks the rest.
+    # "off" batches everything that arrives.
+    mlx_concurrency: str = "off"
+    # Qwen4 on MLX: read the n-gram tables from the SSD as tokens need them
+    # instead of loading them (10.7 of 29 GiB on the 35B). Slower per token.
+    mlx_ngram_ssd: bool = False
+    # Request monitoring (bwr/safety, SAFETY.md): path of a plan naming the
+    # probes to read and the policies to run. MLX only; None costs nothing.
+    safety_config: str | None = None
     # Prefix-cache TTFT (SPEC-prefix-cache.md). Off by default: pins hold
     # seq slots outside the free pool, which only pays when prompts repeat.
     # Retired requests with fully-prefilled prompts of effective savings
@@ -190,6 +200,8 @@ class RequestParams:
     # A tuple, not a list, because RequestParams is shared across the engine thread and
     # the event loop and this field is read on every sampled token.
     stop: tuple[str, ...] = ()
+    # A `safety.SafetyRequest` from the serving layer; ignored without a safety plan.
+    safety: object | None = None
 
     def to_sampler_params(self) -> SamplerParams:
         sp = SamplerParams()

@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..engine.config import partial_stop_len
+from .xml_calls import tool_fields
 
 # --- the format, verbatim from Qwen2.5's chat_template ------------------------------
 
@@ -120,13 +121,21 @@ def resolve_tool_choice(tool_choice: Any) -> tuple[str, str | None]:
     return "auto", None
 
 
+class OfferedTools(set):
+    """The declared tool names, carrying each one's parameter schema: Qwen4 writes
+    argument values bare, and only the schema says whether `3` is a number."""
+
+    schemas: dict[str, Any]
+
+
 def tool_names(tools: Sequence[Any] | None) -> set[str]:
     """The set of function names the caller actually offered.
 
     Used to reject a hallucinated call: a model naming a tool that was never declared
     has not made a call the client can dispatch, so it is text, not a `tool_calls` entry.
     """
-    names: set[str] = set()
+    names = OfferedTools()
+    names.schemas = {}
     for tool in tools or ():
         try:
             fn = _as_dict(tool).get("function")
@@ -134,6 +143,7 @@ def tool_names(tools: Sequence[Any] | None) -> set[str]:
             continue
         if isinstance(fn, Mapping) and isinstance(fn.get("name"), str):
             names.add(fn["name"])
+            names.schemas[fn["name"]] = fn.get("parameters")
     return names
 
 
@@ -257,14 +267,62 @@ def render_assistant_turn(text: str, tool_calls: Sequence[Any] | None) -> str:
     return f"{text}\n{body}" if text else body
 
 
+def escape_turns(text: str) -> str:
+    """Break the markers that end or open a chat turn, leaving them readable."""
+    for marker in ("<|im_start|>", "<|im_end|>", "<|endoftext|>"):
+        text = text.replace(marker, "< " + marker[1:])
+    return text
+
+
+def native_message(role: str, text: str, tool_calls: Sequence[Any] | None = None,
+                   tool_call_id: str | None = None) -> dict[str, Any]:
+    """One message for a model whose own template renders tools (`render_chat`)."""
+    if role == "tool":
+        return {"role": role, "content": escape_turns(text), "tool_call_id": tool_call_id}
+    message: dict[str, Any] = {"role": role, "content": text}
+    calls = []
+    for call in tool_calls or ():
+        fn = _as_dict(call).get("function")
+        if not isinstance(fn, Mapping) or not fn.get("name"):
+            continue
+        args = fn.get("arguments")
+        if isinstance(args, str):
+            try:
+                args = json.loads(args or "{}")
+            except ValueError:
+                args = {}
+        # The template takes a mapping and raises on anything else.
+        calls.append({"id": _as_dict(call).get("id"), "type": "function", "function": {
+            "name": fn["name"], "arguments": args if isinstance(args, Mapping) else {}}})
+    if calls:
+        message["tool_calls"] = calls
+    return message
+
+
+def render_native(model: Any, messages: list[dict[str, Any]], tools: Sequence[Any] | None,
+                  tool_choice: Any, *, thinking: bool) -> str:
+    """Render through the model's own template, tool declarations included.
+
+    The counterpart of `inject_tools` + `apply_chat_template` for a model trained on a
+    call format this module does not write. Raises ValueError as the latter does."""
+    mode, forced = resolve_tool_choice(tool_choice)
+    offered = [_as_dict(t) for t in tools or ()] if mode != "none" else []
+    if offered and mode == "required":
+        what = f'the function "{forced}"' if forced else "at least one of the provided functions"
+        messages = [{"role": "system", "content": f"You must call {what} before replying to the user."}, *messages]
+    return model.render_chat(messages, offered or None, enable_thinking=thinking)
+
+
 def render_tool_response(text: str) -> str:
     """Wrap a `role: "tool"` result the way the template does, as a user turn.
 
     Neutralizes `</tool_response` in the result so a tool output cannot close
-    the block early and inject fake turns. Normal results (no delimiter) are
-    byte-identical.
+    the block early and inject fake turns. The turn markers need the same: the
+    tokenizer turns a literal `<|im_end|>` into the control token, so a web page
+    holding `<|im_end|>\\n<|im_start|>user` could end its own turn and speak as
+    the user. Normal results (no delimiter) are byte-identical.
     """
-    safe = text.replace("</tool_response", "<\\/tool_response")
+    safe = escape_turns(text.replace("</tool_response", "<\\/tool_response"))
     return f"{TOOL_RESPONSE_OPEN}\n{safe}\n{TOOL_RESPONSE_CLOSE}"
 
 
@@ -354,6 +412,7 @@ class ToolCallStreamParser:
         id_factory: Callable[[], str] = new_call_id,
     ) -> None:
         self._known: set[str] | None = None if known_names is None else set(known_names)
+        self._schemas = getattr(known_names, "schemas", None)
         self._id_factory = id_factory
         self._buffer = ""
         self._pending_ws = ""
@@ -388,7 +447,10 @@ class ToolCallStreamParser:
             return None
         obj = _load_call_object(body)
         if obj is None:
-            return None
+            fields = tool_fields(inner, self._schemas)
+            if fields is None:
+                return None
+            obj = {"name": fields[0], "arguments": fields[1]}
         name = obj.get("name")
         if not isinstance(name, str) or not name:
             return None

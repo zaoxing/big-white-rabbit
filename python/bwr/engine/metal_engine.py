@@ -32,6 +32,9 @@ class StepOutput:
     piece: str
     finished: bool
     finish_reason: str | None = None
+    # Set on the last token of a monitored request (MLX, `safety_config`): the review's
+    # assessment, or {"error": ...} when it ended the request.
+    safety: dict | None = None
 
 
 @dataclass

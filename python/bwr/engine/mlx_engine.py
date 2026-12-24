@@ -25,8 +25,11 @@ import time
 from collections import OrderedDict
 from collections.abc import Iterable, Sequence
 from copy import deepcopy
+from dataclasses import replace
 from typing import Any
 
+from . import mlx_qwen4
+from .aimd import Aimd
 from .batching import RequestState
 from .config import EngineConfig, RequestParams, StopSequenceFilter
 from .detok import TokenDetokenizer
@@ -65,6 +68,8 @@ def _mx():
 # Prefill chunking mirrors mlx-lm's own default: bound transient activation
 # memory no matter how long the prompt is.
 _PREFILL_CHUNK = 512
+# Prompt tokens a batching step may prefill while other requests are decoding.
+_JOIN_BUDGET = _PREFILL_CHUNK
 # Auto-fallback: stop drafting for a request past this many drafted tokens
 # or this many recomputes when its rolling acceptance is below the rate.
 # Bounds hostile-text cost to a few full re-prefills; repetitive text never
@@ -73,6 +78,45 @@ _PREFILL_CHUNK = 512
 _SPEC_FALLBACK_MIN_DRAFTS = 8
 _SPEC_FALLBACK_MIN_RECOMPUTES = 3
 _SPEC_FALLBACK_MIN_RATE = 0.5
+
+
+# Retire reasons after which the request's cache must not seed later requests.
+_ABNORMAL = frozenset({"error", "safety_halted", "monitoring_failed"})
+
+
+def _common_prefix(a: Sequence[int], b: Sequence[int]) -> int:
+    n = min(len(a), len(b))
+    if a[:n] == b[:n]:
+        return n
+    return next(i for i in range(n) if a[i] != b[i])
+
+
+def _can_rewind(cache: list) -> bool:
+    """Every layer holds one key per position, so dropping the tail is an offset."""
+    from mlx_lm.models.cache import KVCache, QuantizedKVCache
+
+    return all(type(c) in (KVCache, QuantizedKVCache) for c in cache)
+
+
+def _chunks(start: int, end: int, cut: int = 0) -> Iterable[tuple[int, int]]:
+    """Prefill ranges over [start, end), with a boundary at `cut` if it lies inside."""
+    while start < end:
+        stop = min(start + _PREFILL_CHUNK, end)
+        if start < cut < stop:
+            stop = cut
+        yield start, stop
+        start = stop
+
+
+def _load_monitor(path: str, model: Any, tokenizer: Any) -> Any:
+    try:
+        from ..safety import Monitor
+    except ImportError as exc:
+        raise ImportError(
+            "safety_config needs the safety extra "
+            "(pip install 'big-white-rabbit[safety]')"
+        ) from exc
+    return Monitor.load(path, model, tokenizer, getattr(model, "model_type", ""))
 
 
 class _MLXContext:
@@ -99,6 +143,9 @@ class _MLXContext:
             return
         self._closed = True
         eng = self._engine
+        if eng._monitor is not None:
+            eng._monitor.close()
+            eng._monitor = None
         eng._states.clear()
         eng._retired.clear()
         eng._caches.clear()
@@ -112,7 +159,10 @@ class _MLXContext:
         eng._mtp_hidden.clear()
         eng._mtp = None
         eng._batch = None
+        eng._joining.clear()
+        eng._parked.clear()
         eng._prefix.clear()
+        eng._shared.clear()
         eng._model = None
         eng._tokenizer = None
         try:
@@ -152,6 +202,14 @@ class MLXEngine:
     exactly deterministic.
     """
 
+    _control: Aimd | None = None
+
+    # `apply_chat_template` takes `enable_thinking`; the llama.cpp renderer cannot.
+    supports_thinking = True
+
+    # Request monitoring (bwr.safety), when `safety_config` names a plan.
+    _monitor: Any = None
+
     def __init__(
         self,
         model_path: str,
@@ -178,6 +236,12 @@ class MLXEngine:
         # f16 (see below), so the engine tracks its own rather than mutating
         # the caller's EngineConfig, which may be shared across engines.
         self._kv_bits = self.config.mlx_kv_bits
+        if self.config.mlx_concurrency not in ("off", "aimd"):
+            raise ValueError(
+                f"mlx_concurrency must be 'off' or 'aimd'; got {self.config.mlx_concurrency!r}"
+            )
+        if self.config.mlx_concurrency != "off" and not self.config.mlx_batch:
+            raise ValueError("mlx_concurrency needs mlx_batch: it sizes the batch")
         if self.config.mlx_batch:
             if self.config.mlx_kv_bits not in (None, 0):
                 # mlx-lm ships BatchKVCache and BatchRotatingKVCache but no
@@ -227,7 +291,12 @@ class MLXEngine:
                     f"weights; {model_path} has none"
                 )
         load, _ = _require_mlx()
-        self._model, self._tokenizer = load(model_path)
+        mlx_qwen4.prepare(model_path)
+        if self.config.mlx_ngram_ssd:
+            self._model, self._tokenizer = mlx_qwen4.load_with_tables_on_disk(load, model_path)
+        else:
+            self._model, self._tokenizer = load(model_path)
+        mlx_qwen4.speed_up(self._model)
         self.model_path = model_path
         if self.config.mlx_batch:
             from .mlx_batch import MLXBatch
@@ -239,6 +308,10 @@ class MLXEngine:
             depth = self.config.mlx_mtp_depth or _mtp_mod.default_depth(model_path)
             target = getattr(self._model, "language_model", self._model)
             self._mtp = _mtp_mod.MTPDraft(target, model_path, depth)
+        if self.config.safety_config:
+            self._monitor = _load_monitor(
+                self.config.safety_config, self._model, self._tokenizer
+            )
         self.ctx = _MLXContext(self)
         self._stop_filters: dict[int, StopSequenceFilter] = {}
         self._detoks: dict[int, TokenDetokenizer] = {}
@@ -261,6 +334,15 @@ class MLXEngine:
         # The batch path's equivalent: per row, the lazy token sampled from
         # the forward queued at the end of the previous step.
         self._batch_pending: dict[int, object] = {}
+        # Joiners whose prompt is still being prefilled: [cache, tokens done].
+        self._joining: dict[int, list] = {}
+        # Requests taken out of the batch to run fewer at once: (cache, lazy token).
+        # On unified memory this is all a pause is; nothing is copied or recomputed.
+        self._parked: dict[int, tuple[list, object]] = {}
+        self.parked_total = 0
+        self._last_forced: tuple[list[int], float] | None = None
+        if self.config.mlx_concurrency == "aimd":
+            self._control = Aimd(self.config.n_seq_max)
         self.spec_drafted = 0
         self.spec_accepted = 0
         self.spec_recomputes = 0
@@ -281,6 +363,12 @@ class MLXEngine:
         # prefilled. Entries are stored at prefill (the prompt) and at
         # retire (prompt + answer, what the next chat turn extends).
         self._prefix: OrderedDict[
+            tuple[int, ...], tuple[list, int | None, Any, Any, Any]
+        ] = OrderedDict()
+        # System prompts of hybrid models, as entries of the same shape without a
+        # first token (see _shared_cut). Kept apart so per-conversation entries, two
+        # per turn, cannot evict the one thing every conversation starts with.
+        self._shared: OrderedDict[
             tuple[int, ...], tuple[list, int | None, Any, Any, Any]
         ] = OrderedDict()
         self.prefix_hits = 0
@@ -354,7 +442,7 @@ class MLXEngine:
         req.finished = True
         req.finish_reason = reason
         req.next_token = None
-        if reason != "error" and self.config.mlx_prefix_cache:
+        if reason not in _ABNORMAL and self.config.mlx_prefix_cache:
             self._prefix_insert_final(req)
         self._cache_tokens.pop(req.request_id, None)
         self._stop_filters.pop(req.request_id, None)
@@ -368,7 +456,12 @@ class MLXEngine:
         self._mtp_caches.pop(req.request_id, None)
         self._mtp_hidden.pop(req.request_id, None)
         if self._batch is not None:
+            self._joining.pop(req.request_id, None)
+            self._parked.pop(req.request_id, None)
             self._batch.leave([req.request_id])
+        if self._monitor is not None and reason in ("error", "cancelled"):
+            # Every other ending is reported by the commit of its last token.
+            self._monitor.abort(req.request_id, reason)
         self._states.pop(req.request_id, None)
         self._retired[req.request_id] = req
         while len(self._retired) > self.retained_finished_limit:
@@ -404,14 +497,15 @@ class MLXEngine:
         )
 
     def apply_chat_template(
-        self, pairs: Sequence[tuple[str, str]], add_assistant: bool = True
+        self, pairs: Sequence[tuple[str, str]], add_assistant: bool = True,
+        *, enable_thinking: bool = False,
     ) -> str:
         """Render chat pairs via the HF chat template (server helper shape).
 
-        Thinking is disabled server-wide (``enable_thinking=False``): thinking
-        traces would otherwise leak into output text and corrupt the tool-call
-        protocol the routes parse out of it. Per-request opt-in is a future
-        API item, not a silent default. Raises ValueError when the tokenizer
+        Thinking is off unless the caller asks (``enable_thinking``): a trace in
+        the output text would corrupt the tool-call protocol the routes parse out
+        of it, so only a route that splits it off (server/reasoning.py) may turn
+        it on. Raises ValueError when the tokenizer
         carries no usable template, so ``render_pairs`` maps it to a 400 like
         the llama path.
         """
@@ -423,13 +517,36 @@ class MLXEngine:
                     messages,
                     tokenize=False,
                     add_generation_prompt=add_assistant,
-                    enable_thinking=False,
+                    enable_thinking=enable_thinking,
                 )
             )
         except Exception as exc:  # noqa: BLE001 - request-level failure, mapped to 400
             raise ValueError(
                 f"this model's chat template cannot be applied ({exc})"
             ) from exc
+
+    @property
+    def native_chat(self) -> bool:
+        """Whether prompts must go through the model's own template whole.
+
+        Everything served before Qwen4 takes tools as text in the system turn and
+        results in a user turn (server/tools.py). Qwen4 has a `tool` role, declares
+        tools itself and writes calls in another syntax.
+        """
+        return str(getattr(self._model, "model_type", "")).startswith("qwen4")
+
+    def render_chat(
+        self, messages: list[dict], tools: list[dict] | None, *, enable_thinking: bool = False
+    ) -> str:
+        """Render structured messages; ValueError if the template refuses them."""
+        self._ensure_open()
+        try:
+            return str(self._tokenizer.apply_chat_template(
+                messages, tools=tools, tokenize=False, add_generation_prompt=True,
+                enable_thinking=enable_thinking,
+            ))
+        except Exception as exc:  # noqa: BLE001 - request-level failure, mapped to 400
+            raise ValueError(f"this model's chat template cannot be applied ({exc})") from exc
 
     # --- admission ----------------------------------------------------------
 
@@ -467,6 +584,8 @@ class MLXEngine:
         self._states[request_id] = RequestState(
             request_id=request_id, seq_id=0, prompt=tokens, params=rp
         )
+        if self._monitor is not None:
+            self._monitor.start(request_id, tokens, rp.safety)
         if rp.stop:
             self._stop_filters[request_id] = StopSequenceFilter(rp.stop)
         # Every request runs the manual loop (see step) and carries the
@@ -502,7 +621,7 @@ class MLXEngine:
         verify round for speculating requests)."""
         self._ensure_open()
         if self._batch is not None:
-            return self._step_batch()
+            return self._review(self._step_batch())
         outputs: list[StepOutput] = []
         for req in list(self._states.values()):
             if req.finished:
@@ -512,7 +631,60 @@ class MLXEngine:
                 if req.finished:
                     continue
             outputs.extend(self._verify(req))
-        return outputs
+        return self._review(outputs)
+
+    # --- request monitoring ---------------------------------------------------
+
+    def _forward(self, rids: Sequence[int], ids: Any, cache: list, *, prefill: bool = False):
+        """One trunk forward, with its rows attributed to `rids` when monitored."""
+        if self._monitor is None:
+            return self._model(ids, cache=cache)
+        with self._monitor.capture.forward(rids, ids.shape[1], prefill=prefill):
+            return self._model(ids, cache=cache)
+
+    def _trunk_forward(self, rid: int, ids: Any, cache: list, *, prefill: bool = False):
+        """`_forward` for an engine with an MTP head: `(logits, hidden)`."""
+        if self._monitor is None:
+            return self._mtp.trunk_forward(ids, cache)
+        with self._monitor.capture.forward([rid], ids.shape[1], prefill=prefill):
+            return self._mtp.trunk_forward(ids, cache)
+
+    def _observed(self) -> list:
+        """The last forward's monitoring rows. They are evaluated in the same call as
+        its logits: a separate one would commit a second batch and serialise the
+        lookahead (see `_lookahead`)."""
+        return [] if self._monitor is None else self._monitor.capture.pending()
+
+    def _review(self, outputs: list[StepOutput]) -> list[StepOutput]:
+        """Score a step's tokens; end any request its review refuses.
+
+        Tokens of a refused step are dropped, so nothing the monitor rejected or could
+        not read leaves the engine.
+        """
+        if self._monitor is None or not outputs:
+            return outputs
+        by_request: dict[int, list[StepOutput]] = {}
+        for out in outputs:
+            by_request.setdefault(out.request_id, []).append(out)
+        reviewed: list[StepOutput] = []
+        for rid, tokens in by_request.items():
+            outs = tokens
+            finished = outs[-1].finished
+            assessment, failure = self._monitor.commit(
+                rid, [o.token for o in outs if o.token >= 0], finished
+            )
+            if failure is not None:
+                reason = failure.partition(":")[0]
+                req = self._lookup(rid)
+                if req.finished:
+                    req.finish_reason = reason
+                else:
+                    self._retire(req, reason)
+                outs = [StepOutput(rid, -1, "", True, reason, {"error": failure})]
+            elif assessment is not None:
+                outs[-1] = replace(outs[-1], safety=assessment)
+            reviewed.extend(outs)
+        return reviewed
 
     # Every request runs the manual loop (`_start_spec` + `_verify`). It used
     # to be the price of speculation, quantized KV or the prefix cache, with
@@ -528,9 +700,11 @@ class MLXEngine:
         On an exact hit that is the whole prompt and `base` is the first
         token to emit (see _first_token); on a partial hit -- the prompt
         extends a stored key -- `base` is None and the caller prefills
-        `prompt[matched:]` itself. A strict prefix of a stored key never
-        hits: the recurrent layers cannot be rewound to an earlier
-        position.
+        `prompt[matched:]` itself. A prompt that only SHARES the start of a
+        stored key is a partial hit too when every layer is plain attention:
+        the copy is cut back to the common part. Recurrent layers cannot be
+        rewound, so a hybrid model needs an entry that ends where the prompts
+        part (see _shared_cut).
 
         Split out so the batching path can reuse it. A hit yields a
         single-sequence cache -- which is precisely what `MLXBatch.join`
@@ -543,27 +717,45 @@ class MLXEngine:
             self._prefix.move_to_end(key)
             self.prefix_hits += 1
             self.prefix_hit_tokens += len(req.prompt)
+            if self._monitor is not None:
+                self._monitor.install_prefix(req.request_id, key, len(key))
             return deepcopy(entry[0]), self._first_token(req, entry), entry, len(key)
         # No exact entry: the longest stored sequence this prompt EXTENDS.
         # A chat turn is the previous prompt + the answer + the new message,
         # and the previous request stored exactly that cache when it
-        # retired; only the new message needs prefilling. Only extension,
-        # never truncation: the recurrent layers' state cannot be rewound
-        # to an earlier position.
-        best = None
-        for stored in self._prefix:
-            n = len(stored)
-            if n < len(key) and key[:n] == stored and (best is None or n > len(best)):
-                best = stored
-        if best is None:
+        # retired; only the new message needs prefilling.
+        store = best = None
+        covers = 0
+        for entries in (self._prefix, getattr(self, "_shared", {})):
+            for stored, candidate in entries.items():
+                n = _common_prefix(stored, key)
+                if n < len(stored) or n == len(key):
+                    # Cut back, and leave a token to run: the first output needs
+                    # the logits of the last prompt position.
+                    n = min(n, len(key) - 1)
+                    if (
+                        n < self.config.prefix_cache_min_tokens
+                        or self._mtp is not None
+                        or not _can_rewind(candidate[0])
+                    ):
+                        continue
+                if n > covers:
+                    store, best, covers = entries, stored, n
+        if store is None or best is None:
             self.prefix_misses += 1
             return None
-        entry = self._prefix[best]
-        self._prefix.move_to_end(best)
+        entry = store[best]
+        store.move_to_end(best)
         self.prefix_hits += 1
         self.prefix_partial_hits += 1
-        self.prefix_hit_tokens += len(best)
-        return deepcopy(entry[0]), None, entry, len(best)
+        self.prefix_hit_tokens += covers
+        cache = deepcopy(entry[0])
+        if covers < len(best):
+            for c in cache:
+                c.trim(len(best) - covers)
+        if self._monitor is not None:
+            self._monitor.install_prefix(req.request_id, best, covers)
+        return cache, None, entry, covers
 
     def _first_token(self, req: RequestState, entry: tuple) -> int:
         """A hit's first token: the stored argmax for a greedy request, a
@@ -635,8 +827,10 @@ class MLXEngine:
             self._mtp_hidden.get(rid) if hidden is None else hidden,
             last_logits,
         )
+        if self._monitor is not None:
+            self._monitor.store_prefix(rid, key)
         while len(self._prefix) > max(1, self.config.mlx_prefix_cache_size):
-            self._prefix.popitem(last=False)
+            self._forget(self._prefix)
 
     def _prefix_insert_final(self, req: RequestState) -> None:
         """At retire: store the cache as it stands, under the tokens it
@@ -676,10 +870,11 @@ class MLXEngine:
         snapshot/restore. Rejection costs O(matched) re-fed tokens instead of
         O(prompt + output).
         """
-        from mlx_lm.models.cache import ArraysCache
+        from mlx_lm.models.cache import ArraysCache, CacheList
 
         return [
             ("arrays", list(c.cache)) if isinstance(c, ArraysCache)
+            else ("list", self._snapshot_cache(c.caches)) if isinstance(c, CacheList)
             else ("offset", c.offset)
             for c in cache
         ]
@@ -690,6 +885,8 @@ class MLXEngine:
         for c, (kind, val) in zip(cache, snap):
             if kind == "arrays":
                 c.cache = list(val)
+            elif kind == "list":
+                self._restore_cache(c.caches, val)
             else:
                 c.offset = val
 
@@ -725,18 +922,26 @@ class MLXEngine:
             cache = self._make_cache()
             mcache = mtp.make_cache() if mtp is not None else None
         logits = hidden = None
-        for i in range(start, len(tokens), _PREFILL_CHUNK):
-            chunk = list(tokens[i : i + _PREFILL_CHUNK])
+        observed: list = []
+        cut = 0 if start else self._shared_cut(tokens)
+        for i, end in _chunks(start, len(tokens), cut):
+            chunk = list(tokens[i:end])
             if mtp is None:
-                logits = self._model(mx.array(chunk)[None], cache=cache)
+                logits = self._forward([rid], mx.array(chunk)[None], cache, prefill=True)
+                observed += self._observed()
+                if end == cut:
+                    self._store_shared(rid, tokens[:cut], cache)
                 continue
-            logits, hidden = mtp.trunk_forward(mx.array(chunk)[None], cache)
+            logits, hidden = self._trunk_forward(
+                rid, mx.array(chunk)[None], cache, prefill=True
+            )
+            observed += self._observed()
             # Pairs for this chunk's positions; the final position of the
             # whole sequence has no successor yet, so it is left for propose.
             nxt = list(tokens[i + 1 : i + len(chunk) + 1])
             if nxt:
                 mtp.accept(mcache, hidden[:, : len(nxt), :], nxt)
-        mx.eval(logits)
+        mx.eval(logits, *observed)
         self._caches[rid] = cache
         self._cache_tokens[rid] = list(tokens)
         if mtp is not None:
@@ -809,15 +1014,15 @@ class MLXEngine:
             # the pipelining this lookahead exists for.
             fed.append(tok)
         if self._mtp is None:
-            logits = self._model(tok.reshape(1, 1), cache=self._caches[rid])
+            logits = self._forward([rid], tok.reshape(1, 1), self._caches[rid])
             nxt = self._sample_row_lazy(req, logits[0, -1])
-            mx.async_eval(nxt, logits)
+            mx.async_eval(nxt, logits, *self._observed())
             self._pending[rid] = (nxt, logits, None)
             return
-        logits, hidden = self._mtp.trunk_forward(tok.reshape(1, 1), self._caches[rid])
+        logits, hidden = self._trunk_forward(rid, tok.reshape(1, 1), self._caches[rid])
         nxt = self._sample_row_lazy(req, logits[0, -1])
         head_state = [a for a in self._mtp_caches[rid][0].state if a is not None]
-        mx.async_eval(nxt, logits, hidden, *head_state)
+        mx.async_eval(nxt, logits, hidden, *head_state, *self._observed())
         self._pending[rid] = (nxt, logits, hidden)
 
     def _verify(self, req: RequestState) -> list[StepOutput]:
@@ -905,17 +1110,17 @@ class MLXEngine:
             self._lookahead(req, tok_arr)
             lookahead_queued = True
         elif mtp is not None and pending is not None:
-            logits_d, hidden_d = mtp.trunk_forward(
-                mx.array(drafts)[None], self._caches[rid]
+            logits_d, hidden_d = self._trunk_forward(
+                rid, mx.array(drafts)[None], self._caches[rid]
             )
             logits = mx.concatenate([pending, logits_d], axis=1)
             hidden = mx.concatenate([pending_hidden, hidden_d], axis=1)
-            mx.eval(logits)
+            mx.eval(logits, *self._observed())
         elif mtp is not None:
-            logits, hidden = mtp.trunk_forward(
-                mx.array(rows)[None], self._caches[rid]
+            logits, hidden = self._trunk_forward(
+                rid, mx.array(rows)[None], self._caches[rid]
             )
-            mx.eval(logits)
+            mx.eval(logits, *self._observed())
         elif not drafts:
             # Plain step, mlx-lm's generate_step shape: the token stays a
             # lazy array (queued with the previous lookahead) while the NEXT
@@ -923,23 +1128,21 @@ class MLXEngine:
             # forced. Forcing first would leave the GPU idle for the graph
             # build of 64 layers every step.
             if pending is None:
-                logits = self._model(mx.array(rows)[None], cache=self._caches[rid])
+                logits = self._forward([rid], mx.array(rows)[None], self._caches[rid])
                 tok_arr = self._sample_row_lazy(req, logits[0, -1])
             else:
                 logits, tok_arr = pending, pending_tok
             self._lookahead(req, tok_arr)
             lookahead_queued = True
         elif pending is None:
-            logits = self._model(
-                mx.array(rows)[None], cache=self._caches[rid]
-            )
-            mx.eval(logits)
+            logits = self._forward([rid], mx.array(rows)[None], self._caches[rid])
+            mx.eval(logits, *self._observed())
         else:
             logits = mx.concatenate([
                 pending,
-                self._model(mx.array(drafts)[None], cache=self._caches[rid]),
+                self._forward([rid], mx.array(drafts)[None], self._caches[rid]),
             ], axis=1)
-            mx.eval(logits)
+            mx.eval(logits, *self._observed())
         if fed is not None and not lookahead_queued:
             # The forward above fed the draft rows (or every row, without
             # a lookahead's base already in place).
@@ -974,6 +1177,8 @@ class MLXEngine:
             # accepted[-1] becomes next_token via the _feed loop below and
             # must stay unconsumed, so it is NOT re-fed here.
             self._restore_cache(self._caches[rid], snap)
+            if self._monitor is not None:
+                self._monitor.capture.rewind(rid, n_fed)
             keep = rows[: len(accepted)]
             n = len(keep) - 1
             if pending is not None:
@@ -985,10 +1190,10 @@ class MLXEngine:
             if mtp is not None:
                 self._mtp_caches[rid][0].offset = msnap
                 if keep:
-                    logits, hidden = mtp.trunk_forward(
-                        mx.array(keep)[None], self._caches[rid]
+                    logits, hidden = self._trunk_forward(
+                        rid, mx.array(keep)[None], self._caches[rid]
                     )
-                    mx.eval(logits)
+                    mx.eval(logits, *self._observed())
                     if pending is not None:
                         hidden = mx.concatenate([pending_hidden, hidden], axis=1)
                 else:
@@ -1001,10 +1206,8 @@ class MLXEngine:
                 mtp.accept(self._mtp_caches[rid], h_seq, [base, *accepted[:n]])
                 self._mtp_hidden[rid] = hidden[:, -1:, :]
             elif keep:
-                logits = self._model(
-                    mx.array(keep)[None], cache=self._caches[rid]
-                )
-                mx.eval(logits)
+                logits = self._forward([rid], mx.array(keep)[None], self._caches[rid])
+                mx.eval(logits, *self._observed())
         elif mtp is not None and not lookahead_queued:
             # Full match: the trunk cache already holds the accepted stream,
             # so advance the head by the same span. Entries run from the
@@ -1060,6 +1263,126 @@ class MLXEngine:
         )
         table.update_stream([*prefix, *new_tokens])
 
+    def _shared_cut(self, prompt: Sequence[int]) -> int:
+        """Where to snapshot a hybrid model's cache so OTHER conversations can start
+        from it: the end of the system turn, tool declarations included. 0 for none.
+
+        A plain-attention cache needs no such entry, since any stored conversation can
+        be cut back to the shared part. A recurrent state cannot, so without this a
+        new session with the same long system prompt prefills it from nothing.
+        """
+        if not self.config.mlx_prefix_cache or self._mtp is not None:
+            return 0
+        eog = self._eog_ids()
+        cut = next((i + 1 for i, t in enumerate(prompt) if t in eog), 0)
+        if not self.config.prefix_cache_min_tokens <= cut < len(prompt):
+            return 0
+        if tuple(prompt[:cut]) in self._shared or _can_rewind(self._make_cache()):
+            return 0
+        head = self._tokenizer.decode(list(prompt[:8]))
+        return cut if head.startswith("<|im_start|>system") else 0
+
+    def _store_shared(self, rid: int, tokens: Sequence[int], cache: list) -> None:
+        key = tuple(tokens)
+        self._shared[key] = (deepcopy(cache), None, None, None, None)
+        if self._monitor is not None:
+            self._monitor.store_prefix(rid, key)
+        while len(self._shared) > max(1, self.config.mlx_prefix_cache_size):
+            self._forget(self._shared)
+
+    def _forget(self, entries: OrderedDict) -> None:
+        key, _ = entries.popitem(last=False)
+        if self._monitor is not None and key not in self._prefix and key not in self._shared:
+            self._monitor.prefixes.pop(key, None)
+
+    # --- batch scheduling -----------------------------------------------------
+
+    @property
+    def concurrency_limit(self) -> int:
+        return self._control.target if self._control is not None else self.config.n_seq_max
+
+    @property
+    def concurrency_report(self) -> dict | None:
+        if self._control is None:
+            return None
+        return {**self._control.report(), "parked": len(self._parked), "parked_total": self.parked_total}
+
+    def _rebalance(self) -> int | None:
+        """Apply the controller's target: park the newest rows above it when it says so,
+        bring parked ones back in arrival order, and return how many new requests may
+        join. None without a controller: everything joins, as it always has."""
+        batch, control = self._batch, self._control
+        assert batch is not None
+        if control is None:
+            return None
+        control.demand = len(self._states)
+        if control.take_cut():
+            for rid in sorted(batch.rows)[control.target:]:
+                self._parked[rid] = (batch.extract(rid), self._batch_pending.pop(rid, None))
+                self.parked_total += 1
+        room = control.target - len(batch.rows)
+        for rid in sorted(self._parked):
+            if room <= 0:
+                break
+            cache, pending = self._parked.pop(rid)
+            batch.join(rid, cache)
+            if pending is not None:
+                self._batch_pending[rid] = pending
+            room -= 1
+        return room
+
+    def _advance_join(
+        self, req: RequestState, budget: int | None
+    ) -> tuple[tuple[list, int] | None, int]:
+        """Run up to `budget` tokens of a joiner's prompt (None: all of it).
+
+        Returns `((cache, first token), spent)` once the prompt is done, else
+        `(None, spent)`. The chunks are the ones an unbroken prefill would run, so
+        interleaving changes when a prompt is computed and never what it computes.
+        """
+        mx = _mx()
+        rid, prompt = req.request_id, req.prompt
+        caching = self.config.mlx_prefix_cache
+        state = self._joining.get(rid)
+        if state is None:
+            found = self._prefix_lookup(req) if caching else None
+            if found is not None:
+                cache, token, _entry, matched = found
+                if token is not None:
+                    # The snapshot covers the whole prompt: admission costs a
+                    # deepcopy, and the stored argmax keeps replay deterministic.
+                    return (cache, token), 0
+                state = [cache, matched, 0]
+            else:
+                state = [self._make_cache(), 0, self._shared_cut(prompt)]
+            self._joining[rid] = state
+        cache, done, cut = state
+        spent = 0
+        for i, end in _chunks(done, len(prompt), cut):
+            # A chunk is never split (see above), so a whole budget always buys one and
+            # what is left of it buys only a prompt short enough to fit.
+            if budget is not None and end - i > budget - spent and (spent or budget < _JOIN_BUDGET):
+                break
+            logits = self._forward([rid], mx.array(prompt[i:end])[None], cache, prefill=True)
+            observed = self._observed()
+            spent += end - i
+            state[1] = end
+            if end < len(prompt):
+                # The state, not the logits: nobody reads those, and they cost a full
+                # vocabulary projection per token.
+                mx.eval([c.state for c in cache], *observed)
+                if end == cut:
+                    self._store_shared(rid, prompt[:cut], cache)
+                continue
+            mx.eval(logits, *observed)
+            token = self._sample_row(req, logits[0, -1])
+            if caching:
+                # Snapshot BEFORE the join: once merged the cache is batched, and a
+                # batched snapshot could not be restored into another batch.
+                self._prefix_insert(req, cache, token, logits[0, -1])
+            del self._joining[rid]
+            return (cache, token), spent
+        return None, spent
 
     def _step_batch(self) -> list[StepOutput]:
         """One continuous-batching step: admit joiners, then decode all rows.
@@ -1075,52 +1398,39 @@ class MLXEngine:
         batch = self._batch
         assert batch is not None
 
+        room = self._rebalance()
+        # Prompt tokens this step may run while others wait for their next token. A
+        # joiner used to be prefilled whole, so one long prompt froze every stream for
+        # its entire prefill; now they get a token between its chunks.
+        budget = None if batch.empty else _JOIN_BUDGET
+        prefilled = False
         for req in list(self._states.values()):
-            if req.finished or batch.index_of(req.request_id) is not None:
+            rid = req.request_id
+            if req.finished or rid in self._parked or batch.index_of(rid) is not None:
                 continue
+            if room is not None and room <= 0:
+                break
             try:
-                cache = token = None
-                if self.config.mlx_prefix_cache:
-                    # A hit skips prefill entirely: the snapshot already
-                    # covers the whole prompt, so admission costs a deepcopy
-                    # instead of a forward pass. Its stored base token is the
-                    # prefill's argmax, so replay stays deterministic.
-                    found = self._prefix_lookup(req)
-                    if found is not None:
-                        cache, token, _entry, matched = found
-                        if token is None:
-                            # Partial hit: extend the snapshot with what this
-                            # prompt adds, on its own before the join.
-                            logits = None
-                            for i in range(matched, len(req.prompt), _PREFILL_CHUNK):
-                                chunk = req.prompt[i : i + _PREFILL_CHUNK]
-                                logits = self._model(mx.array(chunk)[None], cache=cache)
-                            mx.eval(logits)
-                            token = self._sample_row(req, logits[0, -1])
-                            self._prefix_insert(req, cache, token, logits[0, -1])
-                if cache is None:
-                    cache = self._make_cache()
-                    logits = None
-                    for i in range(0, len(req.prompt), _PREFILL_CHUNK):
-                        chunk = req.prompt[i : i + _PREFILL_CHUNK]
-                        logits = self._model(mx.array(chunk)[None], cache=cache)
-                    mx.eval(logits)
-                    token = self._sample_row(req, logits[0, -1])
-                    if self.config.mlx_prefix_cache:
-                        # Snapshot BEFORE the join: once merged the cache is
-                        # batched, and a batched snapshot could not be
-                        # restored into a different batch later.
-                        self._prefix_insert(req, cache, token, logits[0, -1])
-                batch.join(req.request_id, cache)
-                outputs.append(
-                    self._feed(req, token, self._piece(req, token))
-                )
+                ready, spent = self._advance_join(req, budget)
+                prefilled = prefilled or spent > 0
+                if budget is not None:
+                    budget -= spent
+                if ready is not None:
+                    cache, token = ready
+                    batch.join(rid, cache)
+                    outputs.append(self._feed(req, token, self._piece(req, token)))
+                    if budget is None:
+                        budget = _JOIN_BUDGET
             except BaseException:  # noqa: BLE001 - re-raised; must not leave a half-joined row
                 try:
                     self._retire(req, "error")
                 except BaseException:  # noqa: BLE001 - never mask the real failure
                     pass
                 raise
+            if room is not None:
+                room -= 1
+            if budget is not None and budget <= 0:
+                break
 
         if batch.empty:
             self._batch_pending.clear()
@@ -1147,23 +1457,38 @@ class MLXEngine:
             self._batch_pending.get(rid, self._states[rid].next_token)
             for rid in rows
         ]
-        logits = batch.step_lazy(feed)
+        if self._monitor is None:
+            logits = batch.step_lazy(feed)
+        else:
+            with self._monitor.capture.forward(rows, 1, prefill=False):
+                logits = batch.step_lazy(feed)
         sampled = {
             rid: self._sample_row_lazy(self._states[rid], logits[i, -1])
             for i, rid in enumerate(rows)
         }
-        mx.async_eval(*sampled.values())
+        mx.async_eval(*sampled.values(), *self._observed())
         emit = self._batch_pending
         self._batch_pending = sampled
+        forced: float | None = None
         for rid in rows:
             tok = emit.get(rid)
             if tok is None:
                 continue  # a joiner: its first token was emitted at admission
             req = self._states[rid]
             token = int(tok.item())
+            if forced is None:
+                forced = time.perf_counter()
             outputs.append(
                 self._feed(req, token, self._piece(req, token))
             )
+        if self._control is not None:
+            # Token to token, not call to return: the GPU works through the Python in
+            # between. Only between two steps of the same rows with no prompt chunk.
+            was, self._last_forced = self._last_forced, None
+            if forced is not None:
+                self._last_forced = (rows, forced)
+                if was is not None and was[0] == rows and not prefilled:
+                    self._control.on_step(len(rows), forced - was[1])
         # A row that finished on the token just forced had its next forward
         # queued above for nothing; harmless, the row leaves now.
         done = [rid for rid in rows if self._states.get(rid) is None or self._states[rid].finished]

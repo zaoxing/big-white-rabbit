@@ -38,22 +38,33 @@ from .common import (
     submit_request,
     text_from_blocks,
 )
+from .generation import outcome_of
 from .params import build_params
+from .reasoning import ReasoningSplitter, split_reasoning
 
 # Single source -- see server/reasons.py. Re-exported so
 # `from server.anthropic_api import _STOP_REASONS` keeps working.
 from .reasons import STOP_REASONS as _STOP_REASONS  # noqa: F401
+from .safety import History, SafetyStopped, SafetySurface, SafetyTurn
 from .schemas import ChatCompletionRequest, max_tokens_error
 from .tools import (
     ParsedToolCall,
     ToolCallStreamParser,
     inject_tools,
+    native_message,
     parse_tool_calls,
     render_assistant_turn,
+    render_native,
     render_tool_response,
     resolve_tool_choice,
     tool_names,
 )
+
+
+class CountTokensRequest(A.MessagesRequest):
+    """A Messages request that generates nothing, so it has no cap to require."""
+
+    max_tokens: int = 1
 
 
 def _system_text(system: str | list[dict[str, Any]] | None) -> str:
@@ -64,6 +75,14 @@ def _system_text(system: str | list[dict[str, Any]] | None) -> str:
         return system
     # Delegates to the shared helper so the predicate cannot drift (see server/common.py).
     return text_from_blocks(system)
+
+
+def _system_prompt(req: A.MessagesRequest) -> str:
+    """The `system` field and any system turns in `messages`, as one leading text: the
+    Qwen3.5+ templates raise on a system message anywhere else."""
+    parts = [_system_text(req.system)]
+    parts += [_system_text(m.content) for m in req.messages if m.role == "system"]
+    return "\n\n".join(p for p in parts if p)
 
 
 def _tool_result_text(block: dict[str, Any]) -> str:
@@ -89,11 +108,13 @@ def _message_pairs(req: A.MessagesRequest) -> list[tuple[str, str]]:
         run of them collapses into ONE user turn, as the template does.
     """
     pairs: list[tuple[str, str]] = []
-    system = _system_text(req.system)
+    system = _system_prompt(req)
     if system:
         pairs.append(("system", system))
 
     for msg in req.messages:
+        if msg.role == "system":
+            continue
         if isinstance(msg.content, str):
             pairs.append((msg.role, msg.content))
             continue
@@ -143,6 +164,44 @@ def _message_pairs(req: A.MessagesRequest) -> list[tuple[str, str]]:
             elif body:
                 pairs.append(("user", body))
     return pairs
+
+
+def _native_messages(req: A.MessagesRequest) -> list[dict[str, Any]]:
+    """`_message_pairs` for a model that renders tools itself: the same turns, with
+    calls and results still structured."""
+    system = _system_prompt(req)
+    out = [native_message("system", system)] if system else []
+    for msg in req.messages:
+        if msg.role == "system":
+            continue
+        blocks = [{"type": "text", "text": msg.content}] if isinstance(msg.content, str) else msg.content
+        calls = [
+            {"id": b.get("id"), "function": {"name": b.get("name"), "arguments": b.get("input") or {}}}
+            for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"
+        ]
+        out += [
+            native_message("tool", _tool_result_text(b), tool_call_id=b.get("tool_use_id"))
+            for b in blocks if isinstance(b, dict) and b.get("type") == "tool_result"
+        ]
+        text = text_from_blocks(blocks)
+        if text or calls:
+            out.append(native_message(msg.role, text, calls))
+    return out
+
+
+def _tool_history(req: A.MessagesRequest) -> History:
+    history = History()
+    for msg in req.messages:
+        if msg.role == "assistant":
+            history.latest = []
+        for block in msg.content if isinstance(msg.content, list) else ():
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                history.add_call(block.get("id"), block.get("name"), block.get("input"))
+            elif block.get("type") == "tool_result":
+                history.add_result(block.get("tool_use_id"), _tool_result_text(block))
+    return history
 
 
 def _openai_tool_choice(choice: Any) -> Any:
@@ -261,6 +320,7 @@ def register_anthropic_routes(
     record: Callable[..., None] | None = None,
     prefix_tokens: Callable[[object], int] | None = None,
     request_params: Callable[..., RequestParams] | None = None,
+    safety: SafetySurface | None = None,
 ) -> None:
     """Mount /v1/messages. `render_prompt(renderer, pairs)` is injected rather than
     reimplemented so the Anthropic surface cannot drift from the OpenAI one on prompt
@@ -289,6 +349,55 @@ def register_anthropic_routes(
         if record is not None:
             record(engine, **counts)
 
+    async def _resolved(requested: str | None):
+        if resolve is None:
+            return model_name, async_engine, model, {}
+        try:
+            return await resolve(requested)
+        except ModelPoolError as exc:
+            # A model id the pool does not know is the client's mistake, and
+            # the OpenAI route already says so with this exact 400. Letting it
+            # escape here turned the same typo into a 500 on this surface.
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def _thinking(req: A.MessagesRequest, renderer: object) -> bool:
+        return (
+            (req.thinking or {}).get("type") == "enabled"
+            and getattr(renderer, "supports_thinking", False)
+        )
+
+    def _render(req: A.MessagesRequest, renderer: Any) -> str:
+        """The one prompt both routes below mean: what is counted is what is sent."""
+        pairs = _message_pairs(req)
+        if not pairs:
+            raise HTTPException(status_code=400, detail="messages contained no content")
+        if getattr(renderer, "native_chat", False):
+            try:
+                return render_native(
+                    renderer, _native_messages(req), _openai_tools(req),
+                    _openai_tool_choice(req.tool_choice), thinking=_thinking(req, renderer))
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        # inject_tools is a no-op for "none" or an empty tool list, so this is the same
+        # single path the OpenAI route takes.
+        pairs = inject_tools(pairs, _openai_tools(req), _openai_tool_choice(req.tool_choice))
+        if _thinking(req, renderer):
+            return render_prompt(renderer, pairs, thinking=True)
+        return render_prompt(renderer, pairs)
+
+    @router.post("/v1/messages/count_tokens")
+    async def count_message_tokens(req: CountTokensRequest) -> dict[str, int]:
+        if not req.messages:
+            raise HTTPException(status_code=400, detail="messages must not be empty")
+        served, _engine, renderer_r, _overlay = await _resolved(req.model)
+        if request_started is not None:
+            request_started(served)
+        try:
+            return {"input_tokens": count_tokens(renderer_r, _render(req, renderer_r))}
+        finally:
+            if request_finished is not None:
+                request_finished(served)
+
     @router.post("/v1/messages")
     async def create_message(req: A.MessagesRequest, http_request: Request):
         if not req.messages:
@@ -301,33 +410,16 @@ def register_anthropic_routes(
         if cap_error is not None:
             raise HTTPException(status_code=400, detail=cap_error)
 
-        pairs = _message_pairs(req)
-        if not pairs:
+        if not _message_pairs(req):
             raise HTTPException(status_code=400, detail="messages contained no content")
-
-        oai_tools = _openai_tools(req)
-        oai_choice = _openai_tool_choice(req.tool_choice)
-        # inject_tools is a no-op for "none" or an empty tool list, so this is the same
-        # single path the OpenAI route takes.
-        pairs = inject_tools(pairs, oai_tools, oai_choice)
-        known = _parsing_names(oai_tools, oai_choice)
+        known = _parsing_names(_openai_tools(req), _openai_tool_choice(req.tool_choice))
 
         # Resolve BEFORE rendering: in pool mode the tokenizer belongs to
         # whichever model the request named, and there is no server-wide one
         # to fall back on. Rendering first, against the registration-time
         # renderer, 500'd every /v1/messages on a pool server. The OpenAI
         # route has always done it in this order.
-        overlay: dict[str, object] = {}
-        if resolve is None:
-            served, engine_r, renderer_r = model_name, async_engine, model
-        else:
-            try:
-                served, engine_r, renderer_r, overlay = await resolve(req.model)
-            except ModelPoolError as exc:
-                # A model id the pool does not know is the client's mistake, and
-                # the OpenAI route already says so with this exact 400. Letting it
-                # escape here turned the same typo into a 500 on this surface.
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        served, engine_r, renderer_r, overlay = await _resolved(req.model)
 
         def _finished(mid: str) -> None:
             if request_finished is not None:
@@ -338,8 +430,10 @@ def register_anthropic_routes(
         if request_started is not None:
             request_started(served)
         streaming = False
+        turn: SafetyTurn | None = None
         try:
-            prompt = render_prompt(renderer_r, pairs)
+            prompt = rendered = _render(req, renderer_r)
+            thinking = _thinking(req, renderer_r)
             # The profile supplies DEFAULTS: an explicit value on the request
             # always wins, exactly as on /v1/chat/completions.
             if request_params is not None:
@@ -350,6 +444,13 @@ def register_anthropic_routes(
             # Read BEFORE submitting, as the OpenAI route does: the delta across
             # the request is how many prompt tokens the prefix cache served.
             cached_before = _cached_tokens(engine_r)
+            message_id = A.new_message_id()
+            if safety is not None:
+                prompt, turn = safety.begin(
+                    renderer_r, prompt, params, history=_tool_history(req),
+                    known=known, response_id=message_id, http_request=http_request,
+                    reasoning=thinking,
+                )
             t_submit = time.perf_counter()
             request_id = await submit_request(engine_r, prompt, params)
 
@@ -371,18 +472,26 @@ def register_anthropic_routes(
                         record=_record,
                         cached_before=cached_before,
                         t_submit=t_submit,
+                        turn=turn,
+                        thinking=thinking,
+                        prompt=rendered,
                     ),
                 )
 
             # Same filter, same pieces, same order as the streaming path below: that is what
             # makes the assembled body equal the streamed text rather than resemble it.
             stopper = StopSequenceFilter(stops)
+            completed = False
             try:
                 parts: list[str] = []
                 n_completion = 0
                 reason = "eog"
                 t_first: float | None = None
-                async for out in engine_r.stream(request_id):
+                source = (
+                    engine_r.stream(request_id) if turn is None
+                    else turn.stream(engine_r, request_id)
+                )
+                async for out in source:
                     if t_first is None:
                         t_first = time.perf_counter()
                     if await http_request.is_disconnected():
@@ -394,8 +503,10 @@ def register_anthropic_routes(
                     parts.append(emittable)
                     if hit:
                         reason = "stop_sequence"
+                        completed = True
                         break  # `release` cancels anything still in flight
                     if out.finished:
+                        completed = True
                         reason = out.finish_reason or "eog"
                 else:
                     parts.append(stopper.flush())
@@ -406,20 +517,25 @@ def register_anthropic_routes(
                     n_prompt=n_prompt, n_completion=n_completion,
                     cached_before=cached_before,
                     t_submit=t_submit, t_first=t_first, model=served,
+                    outcome=outcome_of(completed),
                 )
 
-            raw = "".join(parts)
+            trace, raw = split_reasoning("".join(parts), thinking, rendered)
             try:
                 parsed = parse_tool_calls(raw, known, id_factory=A.new_tool_use_id)
             except Exception:  # noqa: BLE001 - a parse failure must degrade, not 500
                 parsed = None
 
-            blocks: list[A.TextBlock | A.ToolUseBlock] = []
+            blocks: list[A.ThinkingBlock | A.TextBlock | A.ToolUseBlock] = []
+            if trace:
+                blocks.append(A.ThinkingBlock(thinking=trace))
             stop_reason = _STOP_REASONS.get(reason, "end_turn")
             if parsed is not None and parsed.tool_calls:
                 if parsed.content:
                     blocks.append(A.TextBlock(text=parsed.content))
                 for call in parsed.tool_calls:
+                    if turn is not None:
+                        turn.issue(call.id, call.name)
                     blocks.append(
                         A.ToolUseBlock(id=call.id, name=call.name, input=_input_object(call))
                     )
@@ -430,7 +546,10 @@ def register_anthropic_routes(
                 # empty text block, not an empty list.
                 blocks.append(A.TextBlock(text=text or ""))
 
+            if turn is not None:
+                turn.finish()
             return A.MessagesResponse(
+                id=message_id,
                 content=blocks,
                 model=served,
                 stop_reason=stop_reason,
@@ -443,6 +562,8 @@ def register_anthropic_routes(
         finally:
             if not streaming:
                 _finished(served)
+                if turn is not None:
+                    turn.finish()
 
 
 async def _stream(
@@ -457,6 +578,9 @@ async def _stream(
     record: Callable[..., None] | None = None,
     cached_before: int = 0,
     t_submit: float = 0.0,
+    turn: SafetyTurn | None = None,
+    thinking: bool = False,
+    prompt: str = "",
 ) -> AsyncIterator[bytes]:
     """Emit the Anthropic event sequence.
 
@@ -468,7 +592,7 @@ async def _stream(
     closing tag, and streaming `input_json_delta` fragments before that would force a
     client to handle a call we might still reject.
     """
-    message_id = A.new_message_id()
+    message_id = turn.response_id if turn is not None else A.new_message_id()
     parser = ToolCallStreamParser(known, id_factory=A.new_tool_use_id)
     # Upstream of the tool parser, for the reason spelled out in app._sse: a stop
     # sequence is defined over the model's raw output (which is what the engine scans),
@@ -476,8 +600,12 @@ async def _stream(
     # not receive.
     stopper = StopSequenceFilter(stops)
 
+    splitter = ReasoningSplitter(thinking, prompt)
+
     index = 0
     text_open = False
+    trace_open = False
+    completed = False
     n_completion = 0
     stop_reason = "end_turn"
     t_first: float | None = None
@@ -502,8 +630,29 @@ async def _stream(
                 ).model_dump(),
             )
 
+        def trace_frames(trace: str) -> list[bytes]:
+            nonlocal trace_open
+            frames = []
+            if not trace_open:
+                trace_open = True
+                frames.append(A.sse("content_block_start", A.ContentBlockStartEvent(
+                    index=index, content_block=A.ThinkingBlock(thinking="")).model_dump()))
+            frames.append(A.sse("content_block_delta", A.ContentBlockDeltaEvent(
+                index=index, delta=A.ThinkingDelta(thinking=trace)).model_dump()))
+            return frames
+
+        def close_trace() -> list[bytes]:
+            nonlocal trace_open, index
+            if not trace_open:
+                return []
+            trace_open = False
+            index += 1
+            return [A.sse("content_block_stop", A.ContentBlockStopEvent(index=index - 1).model_dump())]
+
         def emit_call(call: ParsedToolCall, idx: int) -> list[bytes]:
             """A whole tool_use block: start, one input_json_delta, stop."""
+            if turn is not None:
+                turn.issue(call.id, call.name)
             frames = [
                 A.sse(
                     "content_block_start",
@@ -530,7 +679,8 @@ async def _stream(
             ]
             return frames
 
-        async for out in engine.stream(request_id):
+        source = engine.stream(request_id) if turn is None else turn.stream(engine, request_id)
+        async for out in source:
             if t_first is None:
                 t_first = time.perf_counter()
             if await http_request.is_disconnected():
@@ -540,11 +690,18 @@ async def _stream(
             if counts_as_token(out):
                 n_completion += 1
             piece, hit = stopper.push(out.piece)
+            trace, piece = splitter.push(piece)
+            if trace:
+                for frame in trace_frames(trace):
+                    yield frame
             try:
                 text, calls = parser.push(piece)
             except Exception:  # noqa: BLE001 - degrade to raw text
                 text, calls = piece, []
 
+            if text or calls:
+                for frame in close_trace():
+                    yield frame
             if text:
                 if not text_open:
                     yield open_text()
@@ -572,8 +729,10 @@ async def _stream(
                 # Through the table, as the engine's own reason is: one name for one
                 # condition, whichever layer noticed it.
                 stop_reason = _STOP_REASONS["stop_sequence"]
+                completed = True
                 break  # `release` in the finally cancels anything still in flight
             if out.finished:
+                completed = True
                 stop_reason = _STOP_REASONS.get(out.finish_reason or "eog", "end_turn")
 
         # Release the tail: first whatever the stop filter withheld for a match that
@@ -584,6 +743,14 @@ async def _stream(
             held = stopper.flush()
         except Exception:  # noqa: BLE001 - a held tail must not tear down the response
             held = ""
+        trace, held = splitter.push(held)
+        more, rest = splitter.flush()
+        trace, held = trace + more, held + rest
+        if trace:
+            for frame in trace_frames(trace):
+                yield frame
+        for frame in close_trace():
+            yield frame
         try:
             tail, calls = parser.push(held)
             flushed, more = parser.flush()
@@ -636,14 +803,19 @@ async def _stream(
             ).model_dump(),
         )
         yield A.sse("message_stop", A.MessageStopEvent().model_dump())
+    except SafetyStopped as exc:
+        yield A.sse("error", {"type": "error", "error": exc.body})
     finally:
         engine.release(request_id)
+        if turn is not None:
+            turn.finish()
         if record is not None:
             record(
                 engine,
                 n_prompt=n_prompt, n_completion=n_completion,
                 cached_before=cached_before,
                 t_submit=t_submit, t_first=t_first, model=model_name,
+                outcome=outcome_of(completed),
             )
         if on_finished is not None:
             on_finished()

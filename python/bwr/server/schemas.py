@@ -185,6 +185,10 @@ class ChatCompletionRequest(BaseModel):
     # default (see tools.resolve_tool_choice) instead of 422-ing a request that would
     # otherwise have been served.
     tool_choice: str | NamedToolChoice | None = None
+    # Either switches a thinking model's trace on (server/reasoning.py). Any effort but
+    # "none" means "think": the served templates have a switch, not a dial.
+    reasoning_effort: str | None = None
+    chat_template_kwargs: dict[str, Any] | None = None
 
     # Range-checked here so an out-of-range value is a 4xx naming the field rather than a
     # TypeError raised inside engine admission. See validate_seed / validate_top_k.
@@ -247,6 +251,8 @@ class ResponseMessage(BaseModel):
     role: Literal["assistant"] = "assistant"
     content: str | None = None
     tool_calls: list[ToolCall] | None = None
+    # The field name vLLM, SGLang and DeepSeek settled on; OpenAI exposes no trace.
+    reasoning_content: str | None = None
 
     @model_serializer(mode="wrap")
     def _omit_empty_tool_calls(self, handler):  # type: ignore[no-untyped-def]
@@ -259,6 +265,8 @@ class ResponseMessage(BaseModel):
         data = handler(self)
         if data.get("tool_calls", "") is None:
             data.pop("tool_calls", None)
+        if data.get("reasoning_content", "") is None:
+            data.pop("reasoning_content", None)
         return data
 
 
@@ -294,6 +302,7 @@ class ToolCallDelta(BaseModel):
 class Delta(BaseModel):
     role: Literal["assistant"] | None = None
     content: str | None = None
+    reasoning_content: str | None = None
     tool_calls: list[ToolCallDelta] | None = None
 
 
