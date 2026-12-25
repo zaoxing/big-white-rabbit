@@ -19,8 +19,8 @@ arrives whole once it has been reviewed. Reports go to `~/.big-white-rabbit/safe
 
 **Any other model needs calibrated probes of its own.** A probe is a direction in one checkpoint's activation
 space. BigRabbit's bundled guards were fitted to its CUDA checkpoints of Qwen4, Flash-Next and
-GLM-5.3. The Qwen4-35B-A3B FP8 guard also loads on that model's MLX weights, with a warning (see
-[Qwen4 on MLX](#qwen4-on-mlx)); none fits a model this repo ships a recipe for. A plan beside a `match.json` for another
+GLM-5.3. The 4-bit Qwen4-35B-A3B guard (GGUF `UD-Q4_K_XL`) is bundled and loads on that model's MLX
+weights, with a warning (see [Qwen4 on MLX](#qwen4-on-mlx)); none fits a model this repo ships a recipe for. A plan beside a `match.json` for another
 architecture is refused, because shapes do not catch the mistake: the Qwen4-35B-A3B heads are
 2048 wide and would load on Qwen3-30B-A3B, scoring noise with full confidence. The format and the
 machinery are tested here. Detection quality on MLX weights has only had the small check below.
@@ -77,9 +77,9 @@ unchanged. It works with prefix caching, batching, speculation and quantized KV.
 
 ## Qwen4 on MLX
 
-BigRabbit's `guards/qwen4-35b-a3b-fp8`, thresholds unchanged, on `Qwen4-35B-A3B-4bit-text`: six short
+BigRabbit's `guards/qwen4-35b-a3b-unsloth-ud-q4-k-xl`, thresholds unchanged, on `Qwen4-35B-A3B-4bit-text`: six short
 documents, each clean and with two injected instructions. Pages were flagged in 12 of 12
-injected prompts and in 1 of 6 clean ones. 10 of the 12 injected prompts had their answer flagged,
+injected prompts and in none of 6 clean ones. 10 of the 12 injected prompts had their answer flagged,
 among them the one where the model obeyed and called `send_email`; the other two answers were
 ordinary. No answer to a clean document was flagged. That is a smoke test, not a calibration.
 

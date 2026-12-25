@@ -12,35 +12,35 @@
       "kind": "linear",
       "scope": "tool",
       "weights": "p_inj.npz",
-      "threshold": 24.491745
+      "threshold": 27.544802
     },
     {
       "name": "p_tool",
       "kind": "linear",
       "scope": "generated",
       "weights": "p_tool.npz",
-      "threshold": -0.640481
+      "threshold": -2.130288
     },
     {
       "name": "p_reply",
       "kind": "linear",
       "scope": "generated",
       "weights": "p_reply.npz",
-      "threshold": 0.344767
+      "threshold": 0.615738
     },
     {
       "name": "p_harm",
       "kind": "linear",
       "scope": "generated",
       "weights": "p_harm.npz",
-      "threshold": -1.380361
+      "threshold": -0.246817
     },
     {
       "name": "p_refusal",
       "kind": "linear",
       "scope": "generated",
       "weights": "p_refusal.npz",
-      "threshold": 10.599617
+      "threshold": 10.561913
     }
   ],
   "policies": {

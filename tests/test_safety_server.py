@@ -240,8 +240,8 @@ def test_a_guard_for_another_model_is_refused(tmp_path):
 
     plan = write_plan(tmp_path, flagged=True)
     (tmp_path / "match.json").write_text(json.dumps(
-        {"model_id": "Qwen/Qwen4-35B-A3B-FP8", "hf": {"config": {"model_type": "qwen4_moe"}}}))
-    with pytest.raises(ValueError, match="calibrated for Qwen/Qwen4-35B-A3B-FP8"):
+        {"model_id": "unsloth/Qwen4-35B-A3B-GGUF", "hf": {"config": {"model_type": "qwen4_moe"}}}))
+    with pytest.raises(ValueError, match="calibrated for unsloth/Qwen4-35B-A3B-GGUF"):
         MLXEngine(str(MODEL), EngineConfig(safety_config=plan))
 
 
