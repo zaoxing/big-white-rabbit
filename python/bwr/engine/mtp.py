@@ -120,14 +120,19 @@ class MTPDraft:
                 "(only 'embedding_hidden' is implemented)"
             )
         self._target = target
-        self._trunk = target.model
-        self._module = self._build(target.args, nn)
+        # mlx-lm 0.32.3 moved the text model below `Model.model` and its arguments
+        # below `Model.args`; before that `target` was itself the text model.
+        self._trunk = getattr(target.model, "language_model", target.model)
+        self._module = self._build(getattr(target.args, "text", target.args), nn)
         self._load(nn)
 
     # -- construction -----------------------------------------------------
 
     def _build(self, args: Any, nn: Any) -> Any:
-        from mlx_lm.models.qwen3_5 import DecoderLayer
+        try:
+            from mlx_lm.models.qwen3_5.layers import DecoderLayer
+        except ImportError:  # one module up to mlx-lm 0.32.2
+            from mlx_lm.models.qwen3_5 import DecoderLayer
 
         hidden, eps = args.hidden_size, args.rms_norm_eps
         idx = _full_attention_layer_idx(args)
@@ -211,7 +216,10 @@ class MTPDraft:
         them there dominated the head's cost -- prefill would have run it
         once per prompt token.
         """
-        from mlx_lm.models.base import create_attention_mask
+        try:
+            from mlx_lm.layers.attention import create_attention_mask
+        except ImportError:  # up to mlx-lm 0.32.2
+            from mlx_lm.models.base import create_attention_mask
 
         mx, m = self._mx, self._module
         e = m.pre_fc_norm_embedding(self._trunk.embed_tokens(next_ids))
