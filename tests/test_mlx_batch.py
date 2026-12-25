@@ -159,7 +159,7 @@ def test_incremental_join_matches_mlx_lm_merge():
     from mlx_lm.models.cache import ArraysCache
 
     model, tok = load(str(MODEL))
-    tgt = model.language_model
+    tgt = getattr(model, "language_model", model)
     prompts = ["Explain in one sentence what a B-tree is.\n", "Short.\n"]
 
     per_seq = []
@@ -211,7 +211,7 @@ def test_batched_decode_is_output_identical():
     n = 12
 
     model, tok = load(str(MODEL))
-    tgt = model.language_model
+    tgt = getattr(model, "language_model", model)
 
     def solo(prompt):
         cache = tgt.make_cache()
@@ -261,7 +261,7 @@ def test_prefix_cache_composes_with_batching():
     n = 6
 
     model, tok = load(str(MODEL))
-    tgt = model.language_model
+    tgt = getattr(model, "language_model", model)
 
     def solo(prompt):
         cache = tgt.make_cache()
