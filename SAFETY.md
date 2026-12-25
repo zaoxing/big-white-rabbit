@@ -5,12 +5,19 @@ from, and a review of every tool call before a client acts on it. Ported from
 [BigRabbit](https://github.com/ProjectDMX/BigRabbit) to the MLX backend; the policies are the
 [`safeserve`](https://pypi.org/project/safeserve/) package's, unmodified.
 
+Off by default. The switch is read at startup:
+
 ```bash
 pip install -e ".[serve,safety]"
-bwr serve -m models/Qwen3-30B-A3B-4bit --safety-config plan.json     # or BWR_SAFETY_CONFIG
+bwr serve -m models/Qwen4-35B-A3B-4bit-text --safety on       # --safety off beats every other setting
+bwr serve -m models/Qwen3-30B-A3B-4bit --safety-config plan.json     # your own probes; or BWR_SAFETY_CONFIG
 ```
 
-**You have to bring calibrated probes.** A probe is a direction in one checkpoint's activation
+`on` uses the plan in `python/bwr/safety/guards` made for the model's architecture, and refuses to
+start when there is none; today that is Qwen4-35B-A3B only. It runs in `active` mode, so a reply
+arrives whole once it has been reviewed. Reports go to `~/.big-white-rabbit/safety/requests.jsonl`.
+
+**Any other model needs calibrated probes of its own.** A probe is a direction in one checkpoint's activation
 space. BigRabbit's bundled guards were fitted to its CUDA checkpoints of Qwen4, Flash-Next and
 GLM-5.3. The Qwen4-35B-A3B FP8 guard also loads on that model's MLX weights, with a warning (see
 [Qwen4 on MLX](#qwen4-on-mlx)); none fits a model this repo ships a recipe for. A plan beside a `match.json` for another

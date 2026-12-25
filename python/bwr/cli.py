@@ -228,6 +228,9 @@ def _cmd_serve(argv: list[str]) -> int:
                          "(agent-loop TTFT; 2K 28s->~1s measured)")
     ap.add_argument("--mlx-prefix-cache-size", type=int, default=2,
                     help="max cached MLX prompt snapshots, LRU (default 2)")
+    ap.add_argument("--safety", choices=("on", "off"), default=None,
+                    help="review tool calls and replies with the probes bundled for "
+                         "the model, or with --safety-config's (default off)")
     ap.add_argument("--safety-config", default=None, metavar="PLAN|off",
                     help="monitor requests with the probes and policies of this plan "
                          "(MLX, single model; see SAFETY.md). Default: "
@@ -333,14 +336,19 @@ def _cmd_serve(argv: list[str]) -> int:
 
     if args.safety_config is None:
         args.safety_config = os.environ.get("BWR_SAFETY_CONFIG") or None
-    if args.safety_config == "off":
+    if args.safety_config == "off" or args.safety == "off":
         args.safety_config = None
+    if args.safety == "on" and args.safety_config is None:
+        args.safety_config = "on"
     if args.safety_config and (args.engine != "mlx" or args.model_dir is not None):
         # A plan's probes belong to one checkpoint, and only the MLX engine can
         # read activations. Refused, not ignored: running unmonitored after
         # asking for monitoring is the one outcome nobody wants.
-        print("bwr serve: --safety-config needs --engine mlx and a single -m model",
-              file=sys.stderr)
+        print("bwr serve: --safety and --safety-config need --engine mlx and a "
+              "single -m model", file=sys.stderr)
+        return 2
+    if args.safety_config == "on" and (problem := _no_bundled_safety(args.model)):
+        print(f"bwr serve: {problem}", file=sys.stderr)
         return 2
 
     if args.model is not None and getattr(args, "model_dir", None) is not None:
@@ -435,6 +443,25 @@ def _cmd_serve(argv: list[str]) -> int:
         engine=args.engine,
     )
     return 0
+
+
+def _no_bundled_safety(model: str | None) -> str | None:
+    """Why `--safety on` cannot work for this model, before its weights are loaded."""
+    import json
+    import pathlib
+
+    try:
+        from .safety.config import bundled_plan
+    except ImportError:
+        return "--safety on needs the safety extra: pip install -e '.[serve,safety]'"
+    config = pathlib.Path(model or "") / "config.json"
+    if not config.is_file():
+        return None  # a Hub ID: the engine makes the same check once it has the files
+    try:
+        bundled_plan(json.loads(config.read_text()).get("model_type", ""))
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 def _cmd_tune(argv: list[str]) -> int:

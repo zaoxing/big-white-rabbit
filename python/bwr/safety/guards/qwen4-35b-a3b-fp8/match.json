@@ -1,0 +1,15 @@
+{
+  "model_id": "Qwen/Qwen4-35B-A3B-FP8",
+  "expert_quant": "fp8_block",
+  "dense_precision": "fp8",
+  "hf": {
+    "config": {
+      "model_type": "qwen4_moe",
+      "architectures": [
+        "Qwen4MoeForConditionalGeneration"
+      ]
+    },
+    "index_total_size": 60156564986,
+    "weight_map_sha256": "4f69b2a6ac48d5cd2dcc7db78748bba7418e1939f435e2636927a8d9d63bcba8"
+  }
+}

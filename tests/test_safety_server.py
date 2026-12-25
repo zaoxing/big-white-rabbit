@@ -249,4 +249,43 @@ def test_cli_refuses_a_plan_it_would_not_apply(tmp_path, capsys):
     from bwr.cli import main
 
     assert main(["serve", "--model-dir", str(tmp_path), "--safety-config", "plan.json"]) == 2
-    assert "--safety-config needs" in capsys.readouterr().err
+    assert "--safety-config need" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flags, env, want", [
+    ([], None, None),
+    (["--safety", "on"], None, "on"),
+    (["--safety", "off"], "plan.json", None),
+    (["--safety", "on"], "plan.json", "plan.json"),
+    (["--safety", "off", "--safety-config", "plan.json"], None, None),
+])
+def test_the_switch_is_off_until_asked_and_off_wins(tmp_path, monkeypatch, flags, env, want):
+    from bwr import cli
+    from bwr.server import launch
+
+    (tmp_path / "config.json").write_text('{"model_type": "qwen4_moe"}')
+    monkeypatch.delenv("BWR_SAFETY_CONFIG", raising=False)
+    if env:
+        monkeypatch.setenv("BWR_SAFETY_CONFIG", env)
+    seen = {}
+    monkeypatch.setattr(launch, "serve", lambda *a, **k: seen.update(k))
+    assert cli.main(["serve", "--no-adapt", "-m", str(tmp_path), *flags]) == 0
+    assert seen["safety_config"] == want
+
+
+def test_on_without_probes_for_the_model_is_refused(tmp_path, capsys):
+    from bwr.cli import main
+
+    (tmp_path / "config.json").write_text('{"model_type": "qwen3_moe"}')
+    assert main(["serve", "-m", str(tmp_path), "--safety", "on"]) == 2
+    assert "no safety probes are bundled for a qwen3_moe" in capsys.readouterr().err
+
+
+def test_the_bundled_probes_load_and_report_outside_the_package(tmp_path, monkeypatch):
+    from bwr.safety import config
+
+    monkeypatch.setattr(config, "REPORT", tmp_path / "logs" / "requests.jsonl")
+    _, probes, report = config.load_config(
+        "on", hidden_size=2048, num_layers=40, attention_layers=(15, 19, 23), model_type="qwen4_moe")
+    assert set(probes) == {"p_inj", "p_tool", "p_reply", "p_harm", "p_refusal"}
+    assert report == tmp_path / "logs" / "requests.jsonl" and report.parent.is_dir()

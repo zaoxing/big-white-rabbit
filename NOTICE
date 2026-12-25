@@ -27,7 +27,8 @@ This product includes and adapts third-party software:
 3. BigRabbit — Apache License 2.0
    Modifications Copyright 2026 Froot Lab @ UMD, Prof. Lin Yang @ UCLA
    https://github.com/ProjectDMX/BigRabbit (revision 6f383bf)
-   python/bwr/safety/, python/bwr/engine/aimd.py, python/bwr/agents.py and
+   python/bwr/safety/ (with the probe weights in its guards/ directory),
+   python/bwr/engine/aimd.py, python/bwr/agents.py and
    python/bwr/server/{safety,responses_api,xml_calls}.py are ported or adapted
    from it, as noted in each file. xml_calls.py follows qwen4_detector.py from
    Qwen/Qwen4-35B-A3B (Apache License 2.0). BigRabbit is itself derived from
