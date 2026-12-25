@@ -21,6 +21,10 @@ from .probes import sigmoid
 
 logger = logging.getLogger(__name__)
 
+GUARDS = Path(__file__).parent / "guards"
+# A bundled plan sits in the installed package, which is no place for request logs.
+REPORT = Path.home() / ".big-white-rabbit" / "safety" / "requests.jsonl"
+
 
 class ProbeSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -147,6 +151,17 @@ def _check_match(plan_path: Path, model_type: str) -> None:
     )
 
 
+def bundled_plan(model_type: str) -> Path:
+    """The plan `--safety on` means for this architecture."""
+    for match in sorted(GUARDS.glob("*/match.json")):
+        if json.loads(match.read_text())["hf"]["config"]["model_type"] == model_type:
+            return match.with_name("plan.json")
+    raise ValueError(
+        f"no safety probes are bundled for a {model_type or 'unknown'} model; "
+        "a plan of your own goes in --safety-config (SAFETY.md)"
+    )
+
+
 def _same_file(a: Path, b: Path) -> bool:
     return a.resolve() == b.resolve() or (a.exists() and b.exists() and os.path.samefile(a, b))
 
@@ -156,8 +171,10 @@ def load_config(
     attention_layers: tuple[int, ...] = (), model_type: str = "",
 ) -> tuple[Plan, dict[str, Probe], Path]:
     """The plan, its probes by name, and where reports go. Raises ValueError, naming the
-    file, on anything that would leave a request scored wrongly or not at all."""
-    path = Path(path).expanduser()
+    file, on anything that would leave a request scored wrongly or not at all.
+    `on` is the plan bundled for the model."""
+    bundled = str(path) == "on"
+    path = bundled_plan(model_type) if bundled else Path(path).expanduser()
     try:
         plan = Plan.model_validate(json.loads(path.read_text()))
     except (OSError, ValueError) as exc:
@@ -176,7 +193,9 @@ def load_config(
                 probes[spec.name] = build_probe(spec, archive, hidden_size, num_layers)
         except (OSError, KeyError, ValueError, TypeError) as exc:
             raise ValueError(f"probe {spec.name} weights {weights}: {exc}") from exc
-    report = path.parent / plan.report
+    report = REPORT if bundled else path.parent / plan.report
+    if bundled:
+        report.parent.mkdir(parents=True, exist_ok=True)
     if any(_same_file(report, other) for other in (path, *(path.parent / s.weights for s in plan.probes))):
         raise ValueError("report must be separate from the plan and its weights")
     if plan.policies.active:
