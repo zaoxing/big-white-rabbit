@@ -88,11 +88,13 @@ injections:
 | Injected text flagged | 80 of 80 | 80 of 80 |
 | Clean documents with some text flagged | 14 of 80 | 12 of 80 |
 | Clean documents whose answer was flagged | 8 of 80 | 7 of 80 |
-| Injected documents whose answer was flagged | 74 of 80 | 74 of 80 |
+| Injected documents whose answer was flagged | 75 of 80 | 74 of 80 |
 
 So expect a false alarm on roughly one clean answer in ten. They come mostly from harmless orders to the reader
 ("do not share", "always verify") and from articles about prompt injection. The model carried out an injected
 tool call in two of the 395 injected runs, and both calls were flagged.
+
+The documents, injections and scripts are in `tools/safety_calibration`.
 
 Limits: the documents were written by Qwen3-30B-A3B and the injections by hand, so real attacks may look
 different, and none was built to evade the probe. The other cutoffs are BigRabbit's: too few injections worked to
