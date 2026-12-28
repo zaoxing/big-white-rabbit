@@ -335,8 +335,9 @@ class MLXEngine:
         load, _ = _require_mlx()
         _mx().set_cache_limit(_POOL_BYTES)
         mlx_qwen4.prepare(model_path)
-        if self.config.mlx_ngram_ssd:
-            self._model, self._tokenizer = mlx_qwen4.load_with_tables_on_disk(load, model_path)
+        if self.config.mlx_ngram_ssd or self.config.mlx_expert_ssd:
+            self._model, self._tokenizer = mlx_qwen4.load_from_disk(
+                load, model_path, tables=self.config.mlx_ngram_ssd, experts=self.config.mlx_expert_ssd)
         else:
             self._model, self._tokenizer = load(model_path)
         mlx_qwen4.speed_up(self._model)
@@ -425,6 +426,15 @@ class MLXEngine:
         self._next_request_id = 0
 
     # --- helpers ------------------------------------------------------------
+
+    @property
+    def experts_on_disk(self) -> dict[str, int] | None:
+        """With mlx_expert_ssd: each layer's capacity, expert uses, and reads from the SSD."""
+        if not self.config.mlx_expert_ssd:
+            return None
+        from .qwen4_experts import stats
+
+        return stats(self._model)
 
     def _ensure_open(self) -> None:
         if self.ctx.closed:

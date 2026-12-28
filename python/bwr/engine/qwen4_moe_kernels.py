@@ -709,17 +709,28 @@ def takes(p: Plan, x: Any) -> bool:
 
 
 def step(p: Plan, x: Any) -> Any:
-    rows, k = x.shape[0] * x.shape[1], p.top_k
+    return apply(p, x, *route(p, x))
+
+
+def route(p: Plan, x: Any) -> tuple[Any, Any]:
+    """Each row's top-k experts and their weights."""
+    rows = x.shape[0] * x.shape[1]
     logits = _gemv(
         inputs=[x, p.router],
         template=[("T", p.dtype), ("K", p.hidden), ("N", p.experts), ("M", rows),
                   ("NSG", _GEMV_SIMDGROUPS)],
         grid=(32, p.experts * rows, 1), threadgroup=(32, _GEMV_SIMDGROUPS, 1),
         output_shapes=[(rows, p.experts)], output_dtypes=[mx.float32])[0]
-    indices, scores = _topk(
-        inputs=[logits], template=[("NE", p.experts), ("TOPK", k)],
+    return _topk(
+        inputs=[logits], template=[("NE", p.experts), ("TOPK", p.top_k)],
         grid=(32, rows, 1), threadgroup=(32, 1, 1),
-        output_shapes=[(rows, k), (rows, k)], output_dtypes=[mx.uint32, mx.float32])
+        output_shapes=[(rows, p.top_k), (rows, p.top_k)], output_dtypes=[mx.uint32, mx.float32])
+
+
+def apply(p: Plan, x: Any, indices: Any, scores: Any) -> Any:
+    """The block's output given `route`'s. `indices` say where each expert is in the stacked
+    weights, which is not its number when only some are loaded (qwen4_experts.py)."""
+    rows, k = x.shape[0] * x.shape[1], p.top_k
     blocks = 1 + (p.shared + k * p.inner) // (_UP_ROWS * _UP_SIMDGROUPS)
     h = p.up(
         inputs=[x, indices, *p.up_operands],

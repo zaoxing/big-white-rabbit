@@ -214,6 +214,11 @@ def _cmd_serve(argv: list[str]) -> int:
                     help="Qwen4 on MLX: read the n-gram tables from the SSD as tokens "
                          "need them instead of loading them (10.7 GiB less memory on "
                          "Qwen4-35B-A3B, somewhat slower; same output)")
+    ap.add_argument("--mlx-expert-ssd", type=int, default=0, metavar="N",
+                    help="Qwen4 on MLX: keep N of each layer's experts in memory and "
+                         "read the others from the SSD when a token needs them (0, the "
+                         "default, loads all 256; 128 is 8.5 GiB less memory on "
+                         "Qwen4-35B-A3B and much slower; same output)")
     ap.add_argument("--mlx-mtp", action="store_true",
                     help="MLX MTP-head speculation (needs an mtp.safetensors sidecar; "
                          "SPEC-mlx-mtp-draft.md). Output-identical but MEASURED SLOWER "
@@ -313,6 +318,7 @@ def _cmd_serve(argv: list[str]) -> int:
             "safety_config": "safety_config",
             "mlx_concurrency": "concurrency_control",
             "mlx_ngram_ssd": "mlx_ngram_ssd",
+            "mlx_expert_ssd": "mlx_expert_ssd",
             # Without this a nested layout like `<repo>/4-bit` would serve
             # under the name "4-bit", which is what clients would see in
             # /v1/models.
@@ -430,6 +436,7 @@ def _cmd_serve(argv: list[str]) -> int:
         mlx_batch=getattr(args, "mlx_batch", False),
         mlx_concurrency=args.concurrency_control,
         mlx_ngram_ssd=args.mlx_ngram_ssd,
+        mlx_expert_ssd=args.mlx_expert_ssd,
         mlx_mtp=getattr(args, "mlx_mtp", False),
         mlx_mtp_depth=getattr(args, "mlx_mtp_depth", 0),
         prefix_cache=args.prefix_cache,

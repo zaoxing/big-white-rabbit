@@ -334,10 +334,65 @@ def test_tables_on_disk_need_tables(tmp_path):
     from bwr.engine import mlx_qwen4
 
     with pytest.raises(ValueError, match="local model directory"):
-        mlx_qwen4.load_with_tables_on_disk(None, str(tmp_path / "missing"))
+        mlx_qwen4.load_from_disk(None, str(tmp_path / "missing"), tables=True)
     (tmp_path / "config.json").write_text('{"model_type": "qwen3"}')
     with pytest.raises(ValueError, match="no n-gram tables"):
-        mlx_qwen4.load_with_tables_on_disk(None, str(tmp_path))
+        mlx_qwen4.load_from_disk(None, str(tmp_path), tables=True)
+
+
+@pytest.mark.parametrize("options", [{}, {"mlx_batch": True, "n_seq_max": 3}, {"mlx_ngram_ssd": True}],
+                         ids=["plain", "batch", "with tables"])
+def test_experts_on_disk_change_nothing_but_memory(checkpoint, options):
+    """Two of four experts in memory: prompts need all four (the grouped path), tokens miss."""
+    from bwr.engine import qwen4_experts
+    from bwr.engine.config import EngineConfig
+    from bwr.engine.mlx_engine import MLXEngine
+    from mlx.utils import tree_flatten
+
+    def engine(**more):
+        return MLXEngine(str(checkpoint), EngineConfig(n_ctx=4096, **options, **more))
+
+    def expert_bytes(e):
+        return sum(v.nbytes for k, v in tree_flatten(e._model.parameters()) if "switch_mlp" in k)
+
+    loaded, disk = engine(), engine(mlx_expert_ssd=2)
+    assert expert_bytes(disk) * 2 == expert_bytes(loaded)
+    want = generate(loaded, PROMPTS, together="mlx_batch" in options, max_tokens=24)
+    assert generate(disk, PROMPTS, together="mlx_batch" in options, max_tokens=24) == want
+    used = qwen4_experts.stats(disk._model)
+    assert used["misses"] > 0 and used["uses"] > used["misses"]
+    assert qwen4_experts.stats(loaded._model) is None
+
+
+def test_the_pool_reads_the_expert_a_token_needs(checkpoint):
+    """Every expert, wherever the pool puts it, computes what it does in the loaded model."""
+    import mlx.core as mx
+    import mlx_lm
+    import numpy as np
+    from bwr.engine import mlx_qwen4
+
+    loaded = mlx_lm.load(str(checkpoint))[0].model.layers[3].mlp
+    disk = mlx_qwen4.load_from_disk(mlx_lm.load, str(checkpoint), experts=2)[0].model.layers[3].mlp
+    x = mx.random.normal((1, 5, 64)).astype(mx.bfloat16)
+    for experts in ([3, 1], [0, 2], [2, 3], [1, 0], [3, 1]):
+        idx = np.tile(np.array(experts), (1, 5, 1))
+        got = disk.switch_mlp(x, mx.array(disk._pool.slots(idx)))
+        assert mx.array_equal(got, loaded.switch_mlp(x, mx.array(idx)))
+    assert disk._pool.misses == 7  # of 10: an expert is read again once two others displaced it
+    with pytest.raises(ValueError, match="do not fit"):
+        disk._pool.slots(np.array([0, 1, 2]))
+
+
+def test_experts_on_disk_need_a_qwen4_and_room_for_a_token(checkpoint, tmp_path):
+    from bwr.engine import mlx_qwen4
+
+    with pytest.raises(ValueError, match="too few"):
+        mlx_qwen4.load_from_disk(None, str(checkpoint), experts=1)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "config.json").write_text('{"model_type": "qwen3"}')
+    with pytest.raises(ValueError, match="not a Qwen4 MoE"):
+        mlx_qwen4.load_from_disk(None, str(other), experts=8)
 
 
 def test_other_models_are_left_alone():

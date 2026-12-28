@@ -265,8 +265,33 @@ runs each):
 | First token, new 3.4k-token prompt | 7.1 s | 6.6 s |
 | First token, new 14.7k-token prompt | 28.7 s | 29.4 s |
 
-`--mlx-ngram-ssd` leaves the model's n-gram tables on the SSD: 18.4 GiB loaded instead of 29.1, the
-same answers, about 5% slower decoding and, with nothing cached by macOS, about 10% slower prompts.
+### Leaving weights on the SSD
+
+Two options load less of the model and read the rest from the checkpoint as tokens need it. They
+combine, and both need a local model directory.
+
+- `--mlx-ngram-ssd` leaves the n-gram tables on disk (10.7 GiB). Same answers.
+- `--mlx-expert-ssd N` keeps N of each layer's 256 experts in memory (16.9 GiB for all of them) and
+  reads another over the one used longest ago when a token is routed to it. A layer cannot run
+  until the layers before it have, so the GPU is asked layer by layer instead of being handed the
+  whole token: that wait, not the SSD, is most of the cost. Decoding computes exactly what the
+  loaded model does; prompts round differently, as batching does (loss over 1,500 tokens of text
+  1.923 with 64 experts in memory, 1.919 with all).
+
+One request on an M1 Max with 64 GB, where macOS keeps the checkpoint cached in free memory; a Mac
+without that memory reads from the SSD instead, which was not measured:
+
+| | Memory | Decode | First token, 7.1k-token prompt |
+|---|---|---|---|
+| All loaded | 31 GB | 65-68 tok/s | 14.6 s |
+| `--mlx-ngram-ssd` | 21 GB | about 55 tok/s | 16.0 s |
+| `--mlx-expert-ssd 128` | 23 GB | 21-26 tok/s | 20.7 s |
+| `--mlx-expert-ssd 128 --mlx-ngram-ssd` | 12 GB | 19-25 tok/s | 20.3 s |
+| `--mlx-expert-ssd 64 --mlx-ngram-ssd` | 8 GB | 20-21 tok/s | 22.9 s |
+| `--mlx-expert-ssd 32 --mlx-ngram-ssd` | 6 GB | about 15 tok/s | 25.8 s |
+
+With experts on disk the speed drops by a third when other programs keep the CPU busy. `/v1/stats`
+reports expert uses and reads under `experts_on_disk`.
 
 Short steps run on Metal kernels adapted from oMLX (`speed_up` in `engine/mlx_qwen4.py`; see
 [NOTICE](NOTICE)), each checked against mlx-lm's operations at load and skipped if it disagrees. They

@@ -119,6 +119,10 @@ class EngineConfig:
     # Qwen4 on MLX: read the n-gram tables from the SSD as tokens need them
     # instead of loading them (10.7 of 29 GiB on the 35B). Slower per token.
     mlx_ngram_ssd: bool = False
+    # Qwen4 on MLX: keep this many of each layer's experts in memory and read
+    # the others from the SSD when a token is routed to them (16.9 of 29 GiB
+    # are experts on the 35B, 256 a layer). 0 loads them all. Slower per token.
+    mlx_expert_ssd: int = 0
     # Request monitoring (bwr/safety, SAFETY.md): path of a plan naming the
     # probes to read and the policies to run. MLX only; None costs nothing.
     safety_config: str | None = None
