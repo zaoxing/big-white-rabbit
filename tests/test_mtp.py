@@ -96,7 +96,7 @@ def head():
     from mlx_lm import load
 
     model, tok = load(str(MODEL))
-    target = model.language_model
+    target = getattr(model, "language_model", model)
     return mtp.MTPDraft(target, MODEL, depth=3), target, tok
 
 
