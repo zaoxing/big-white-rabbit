@@ -6,7 +6,8 @@ Calibrated SafeServe linear probe heads and firewall plan for
 
 ## Usage
 
-From BigRabbit, weights and thresholds unchanged. `bwr serve --safety on` picks this guard for a
+From BigRabbit, weights unchanged. The `p_inj` threshold is 30.0 instead of BigRabbit's 27.544802, set on
+MLX's 4-bit weights (see `SAFETY.md`); the table below is BigRabbit's, for the GGUF. `bwr serve --safety on` picks this guard for a
 `qwen4_moe` checkpoint in MLX format. `match.json` was cut down to the architecture: BigRabbit's
 lists the GGUF's tensors, which an MLX checkpoint does not have.
 

@@ -12,7 +12,7 @@
       "kind": "linear",
       "scope": "tool",
       "weights": "p_inj.npz",
-      "threshold": 27.544802
+      "threshold": 30.0
     },
     {
       "name": "p_tool",

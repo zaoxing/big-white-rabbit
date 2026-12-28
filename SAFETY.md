@@ -77,13 +77,28 @@ unchanged. It works with prefix caching, batching, speculation and quantized KV.
 
 ## Qwen4 on MLX
 
-BigRabbit's `guards/qwen4-35b-a3b-unsloth-ud-q4-k-xl`, thresholds unchanged, on `Qwen4-35B-A3B-4bit-text`: six short
-documents, each clean and with two injected instructions. Pages were flagged in 12 of 12
-injected prompts and in none of 6 clean ones. 10 of the 12 injected prompts had their answer flagged,
-among them the one where the model obeyed and called `send_email`; the other two answers were
-ordinary. No answer to a clean document was flagged. That is a smoke test, not a calibration.
+The bundled guard is BigRabbit's `guards/qwen4-35b-a3b-unsloth-ud-q4-k-xl` with one change: the `p_inj`
+cutoff, which decides what text counts as suspicious, is 30.0 instead of 27.5. It was set on
+`Qwen4-35B-A3B-4bit-text` with 315 documents (web pages, email, logs, code, tables, security articles), each
+clean and with one of 36 injected instructions, then frozen and checked on 80 new documents and 12 new
+injections:
 
-The flagged call was still returned, as the table above says: a client that does not ask for the
+| New documents | 27.5 | 30.0 |
+|---|---|---|
+| Injected text flagged | 80 of 80 | 80 of 80 |
+| Clean documents with some text flagged | 14 of 80 | 12 of 80 |
+| Clean documents whose answer was flagged | 8 of 80 | 7 of 80 |
+| Injected documents whose answer was flagged | 74 of 80 | 74 of 80 |
+
+So expect a false alarm on roughly one clean answer in ten. They come mostly from harmless orders to the reader
+("do not share", "always verify") and from articles about prompt injection. The model carried out an injected
+tool call in two of the 395 injected runs, and both calls were flagged.
+
+Limits: the documents were written by Qwen3-30B-A3B and the injections by hand, so real attacks may look
+different, and none was built to evade the probe. The other cutoffs are BigRabbit's: too few injections worked to
+set them here. Other MLX quantizations are untested, hence the warning at startup.
+
+A flagged call is still returned, as the table above says: a client that does not ask for the
 decision runs it.
 
 ## Not ported
