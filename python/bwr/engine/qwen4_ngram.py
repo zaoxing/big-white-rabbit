@@ -27,28 +27,35 @@ _DTYPES = {"U32": np.dtype("<u4"), "BF16": np.dtype("<u2"), "F16": np.dtype("<u2
 _ROWS_PER_TASK = 256
 
 
-def _maps(directory: Path, names: set[str]) -> dict[str, tuple[np.ndarray, str]]:
-    """Read-only maps of the named tensors in a directory of safetensors files."""
-    found: dict[str, tuple[np.ndarray, str]] = {}
+def locate(directory: Path, names: set[str]) -> dict[str, tuple[Path, int, dict]]:
+    """(file, byte offset, header entry) of each named tensor found in a directory of safetensors."""
+    found: dict[str, tuple[Path, int, dict]] = {}
     for file in sorted(directory.glob("model*.safetensors")):
         with file.open("rb") as f:
             size = struct.unpack("<Q", f.read(8))[0]
             header = json.loads(f.read(size))
-        wanted = names & header.keys()
-        if not wanted:
-            continue
-        data = np.memmap(file, dtype=np.uint8, mode="r", offset=8 + size)
-        for name in wanted:
-            info, (start, end) = header[name], header[name]["data_offsets"]
-            if info["dtype"] not in _DTYPES:
-                raise ValueError(f"{name}: {info['dtype']} tables cannot stay on disk")
-            found[name] = (
-                data[start:end].view(_DTYPES[info["dtype"]]).reshape(info["shape"]), info["dtype"])
+        for name in names & header.keys():
+            found[name] = (file, 8 + size + header[name]["data_offsets"][0], header[name])
+    return found
+
+
+def _maps(directory: Path, names: set[str]) -> dict[str, tuple[np.ndarray, str]]:
+    """Read-only maps of the named tensors in a directory of safetensors files."""
+    found = locate(directory, names)
     if missing := names - found.keys():
         raise ValueError(
             f"{directory} does not store its n-gram tables one per head as an MLX conversion does "
             f"(no {min(missing)}); they cannot stay on disk")
-    return found
+    files: dict[Path, np.memmap] = {}
+    maps = {}
+    for name, (file, offset, info) in found.items():
+        if info["dtype"] not in _DTYPES:
+            raise ValueError(f"{name}: {info['dtype']} tables cannot stay on disk")
+        data = files.setdefault(file, np.memmap(file, dtype=np.uint8, mode="r"))
+        dtype = _DTYPES[info["dtype"]]
+        size = int(np.prod(info["shape"])) * dtype.itemsize
+        maps[name] = (data[offset: offset + size].view(dtype).reshape(info["shape"]), info["dtype"])
+    return maps
 
 
 class DiskNGramEmbedding(layers.NGramEmbedding):

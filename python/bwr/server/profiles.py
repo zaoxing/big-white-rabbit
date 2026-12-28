@@ -53,6 +53,7 @@ ENGINE_FIELDS = frozenset({
     "mlx_batch", "mlx_prefix_cache", "mlx_prefix_cache_size", "mlx_kv_bits",
     "mlx_mtp", "mlx_mtp_depth", "prefix_cache", "prefix_cache_pins",
     "prefix_cache_min_tokens", "mlx_concurrency", "mlx_ngram_ssd",
+    "mlx_expert_ssd",
 })
 
 # Settings applied per request. Anything here can be overlaid on a loaded

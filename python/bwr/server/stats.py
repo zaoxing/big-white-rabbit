@@ -76,6 +76,7 @@ def _engine_report(engine: Any) -> dict[str, Any]:
             "accepted_draft_tokens": getattr(engine, "spec_accepted", 0),
         },
         "safety": monitor.summary() if monitor is not None else None,
+        "experts_on_disk": getattr(engine, "experts_on_disk", None),
     }
 
 

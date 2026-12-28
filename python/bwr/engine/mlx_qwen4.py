@@ -53,21 +53,36 @@ def prepare(model_path: str) -> None:
         )
 
 
-def load_with_tables_on_disk(load: Any, model_path: str) -> tuple[Any, Any]:
-    """mlx-lm's load(), except that a Qwen4's n-gram tables are never read into memory."""
+def load_from_disk(load: Any, model_path: str, *, tables: bool = False, experts: int = 0) -> tuple[Any, Any]:
+    """mlx-lm's load() for a Qwen4, leaving on the SSD the n-gram tables (`tables`) and all but
+    `experts` of each layer's experts (0 loads them all). Neither is read into memory first."""
     import mlx.core as mx
 
+    option = "mlx_ngram_ssd" if tables else "mlx_expert_ssd"
     if not Path(model_path).is_dir():
-        raise ValueError(f"mlx_ngram_ssd needs a local model directory; got {model_path}")
-    config = json.loads((Path(model_path) / "config.json").read_text())
-    if not (config.get("text_config") or {}).get("ple_layer_ids"):
+        raise ValueError(f"{option} needs a local model directory; got {model_path}")
+    text = json.loads((Path(model_path) / "config.json").read_text()).get("text_config") or {}
+    if tables and not text.get("ple_layer_ids"):
         raise ValueError(f"mlx_ngram_ssd: {model_path} has no n-gram tables (only Qwen4 models do)")
-    from .qwen4_ngram import keep_on_disk
-
+    if experts:
+        if not text.get("ple_layer_ids") or not text.get("num_experts"):
+            raise ValueError(f"mlx_expert_ssd: {model_path} is not a Qwen4 MoE model")
+        if experts < text["num_experts_per_tok"]:
+            raise ValueError(
+                f"mlx_expert_ssd: a token uses {text['num_experts_per_tok']} experts per layer; "
+                f"{experts} in memory is too few")
     model, tokenizer = load(model_path, lazy=True)
-    saved = keep_on_disk(model, Path(model_path))
+    if tables:
+        from .qwen4_ngram import keep_on_disk
+
+        logger.info("n-gram tables stay on disk: %.1f GiB not loaded",
+                    keep_on_disk(model, Path(model_path)) / 2**30)
+    if experts and experts < text["num_experts"]:
+        from .qwen4_experts import keep_on_disk as keep_experts
+
+        logger.info("%d of each layer's %d experts in memory: %.1f GiB stay on disk", experts,
+                    text["num_experts"], keep_experts(model, Path(model_path), experts) / 2**30)
     mx.eval(model.parameters())
-    logger.info("n-gram tables stay on disk: %.1f GiB not loaded", saved / 2**30)
     return model, tokenizer
 
 
@@ -112,6 +127,8 @@ def speed_up(model: Any, *, kernels: bool = True) -> bool:
             if len(group) > probe and _works(name, group[probe], module, check):
                 for member in group:
                     member._plan = module.plan(member)
+    # Experts on disk make every layer wait for its routing: queueing ahead only adds a flush.
+    trunk._ahead = not any(hasattr(block, "_pool") for block in blocks)
     trunk.__class__ = swap[Qwen4ExpModel]
     return True
 
@@ -153,10 +170,17 @@ def _check_residual(layer: Any, plan: Any, kernels: Any) -> list[tuple]:
 
 
 def _check_experts(layer: Any, plan: Any, kernels: Any) -> list[tuple]:
-    from mlx_lm.models.qwen4_exp import layers
+    """`layer` already has the class that takes a plan, and no plan yet."""
+    import mlx.core as mx
 
     x = _noise((1, 1, plan.hidden), plan.dtype)
-    return [(kernels.step(plan, x), layers.SparseMoeBlock.__call__(layer, x))]
+    want = layer(x)
+    mx.eval(want)
+    layer._plan = plan
+    try:
+        return [(layer(x), want)]
+    finally:
+        layer._plan = None
 
 
 def _check_linear(layer: Any, plan: Any, kernels: Any) -> list[tuple]:
@@ -302,7 +326,7 @@ def _classes() -> dict[type, type]:
                 x, weights, h = layer.mlp_hyper_connection(h, (x, weights))
                 write = (layer.mlp(x), weights)
                 # Every layer until the GPU has a queue, then every third (oMLX's schedule).
-                if i < 6 or i % 3 == 0:
+                if self._ahead and (i < 6 or i % 3 == 0):
                     mx.async_eval(h, *write)
             return self.hyper_connection_mixer(h, write)[0]
 
