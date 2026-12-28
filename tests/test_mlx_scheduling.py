@@ -279,3 +279,17 @@ def test_monitoring_reads_a_hybrid_model_through_a_shared_prefix(hybrid, tmp_pat
     (tmp_path / "plan.json").write_text(json.dumps(plan))
     with pytest.raises(ValueError, match=r"available: \(3, 7\)"):
         hybrid(safety_config=str(tmp_path / "plan.json"))
+
+
+@needs_model
+def test_freed_buffers_do_not_pile_up():
+    before = mx.set_cache_limit(64 << 30)
+    try:
+        engine = MLXEngine(str(MODEL), EngineConfig(n_ctx=4096))
+        engine.add_request("word " * 2500, RequestParams(max_tokens=8))
+        list(engine.drain())
+        assert mx.get_cache_memory() <= module._POOL_BYTES
+        engine.ctx.close()
+        assert mx.set_cache_limit(before) == module._POOL_BYTES
+    finally:
+        mx.set_cache_limit(before)

@@ -75,6 +75,9 @@ About 1% of decode on Qwen3-30B-A3B-4bit (M1 Max, 14.8 → 14.9 ms per token) wi
 four layers, three attention layers and the firewall: within run-to-run noise. Greedy output is
 unchanged. It works with prefix caching, batching, speculation and quantized KV.
 
+On Qwen4-35B-A3B-4bit the bundled guard takes about as long: 52 tok/s after a 7,000-token prompt, against 55
+without it, and 33 GB either way after prompts of up to 14,600 tokens.
+
 ## Qwen4 on MLX
 
 The bundled guard is BigRabbit's `guards/qwen4-35b-a3b-unsloth-ud-q4-k-xl` with one change: the `p_inj`
