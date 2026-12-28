@@ -73,6 +73,11 @@ def _mx():
 # default) reads 13% faster on the 30B and 35% on Qwen4.
 _PREFILL_CHUNK = 512
 _SOLO_CHUNK = 2048
+# Freed buffers MLX may keep for reuse, over all engines in the process. Its own
+# limit is most of the machine: each prompt chunk and each longer context leaves
+# sizes nothing asks for again, and they had grown to 8 GB on Qwen4, 19 GB with
+# Safety on. 2 GB decodes as fast.
+_POOL_BYTES = 2 << 30
 # Prompt tokens a batching step may prefill while other requests are decoding.
 _JOIN_BUDGET = _PREFILL_CHUNK
 # Auto-fallback: stop drafting for a request past this many drafted tokens
@@ -328,6 +333,7 @@ class MLXEngine:
                     f"weights; {model_path} has none"
                 )
         load, _ = _require_mlx()
+        _mx().set_cache_limit(_POOL_BYTES)
         mlx_qwen4.prepare(model_path)
         if self.config.mlx_ngram_ssd:
             self._model, self._tokenizer = mlx_qwen4.load_with_tables_on_disk(load, model_path)

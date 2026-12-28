@@ -213,11 +213,12 @@ class Capture:
             keys = mx.dequantize(*keys, group_size=cache.group_size, bits=cache.bits)
         length, width = queries.shape[2], keys.shape[2]
         n = 1 if self._last_only else length
-        q = queries[:, :, length - n:].astype(mx.float32)
-        k = keys.astype(mx.float32)
-        if q.shape[1] != k.shape[1]:
-            k = mx.repeat(k, q.shape[1] // k.shape[1], axis=1)
-        logits = (q * scale) @ k.swapaxes(-1, -2)
+        batch, heads, _, dim = queries.shape
+        # Query heads that share a key head are its extra rows. Repeating the keys for
+        # them instead copied the whole context, several times over, for every token.
+        q = queries[:, :, length - n:].astype(mx.float32).reshape(batch, keys.shape[1], -1, dim)
+        logits = (q * scale) @ keys.astype(mx.float32).swapaxes(-1, -2)
+        logits = logits.reshape(batch, heads, n, width)
         # Built here rather than taken from the model: `mask` may be None, "causal" or
         # an array, and the rule is the same for all of them. Keys are right-aligned,
         # so a batched row's padding is whatever its own content does not reach.
