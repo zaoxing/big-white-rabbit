@@ -60,7 +60,10 @@ MLX_LM_COMMIT = "bd0c171d51c5791b9640688ae23b915cf3fdf4b5"
 # "unrecognized arguments: --preload first". Dependency metadata alone does
 # not change when the code does.
 FINGERPRINT_TREES = (
-    (REPO_ROOT / "python" / "bigrabbit", ("*.py",)),
+    # Everything the wheel packs, not only code: a template or a preset edited alone used
+    # to leave the fingerprint unchanged, and the app shipped the page from the last build.
+    (REPO_ROOT / "python" / "bigrabbit", ("*.py", "*.html", "*.js", "*.css", "*.json", "*.svg",
+                                         "*.npz", "*.md")),
     (REPO_ROOT / "csrc", ("*.cpp", "*.h", "*.metal", "*.mm")),
 )
 

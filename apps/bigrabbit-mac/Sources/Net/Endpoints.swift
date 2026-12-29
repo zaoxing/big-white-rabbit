@@ -39,7 +39,7 @@ enum AdminAPI {
     static func profileTemplate(_ name: String) -> String {
         "\(profileTemplates)/\(name)"
     }
-    /// Proxy that fetches the remote preset bundle from bwr.ai and returns
+    /// Proxy that fetches the remote preset bundle from a remote service and returns
     /// the parsed JSON. Mirrors HTML's `refreshPresets()` flow — clients
     /// cache the result locally and use it as the read-only preset source.
     static let presetsRefresh  = "\(prefix)/presets/refresh"

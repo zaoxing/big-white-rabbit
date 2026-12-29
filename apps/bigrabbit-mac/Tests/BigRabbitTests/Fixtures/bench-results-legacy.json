@@ -22,7 +22,7 @@
       {
         "context_length": 1024,
         "id": "abc12345",
-        "url": "https://bwr.ai/benchmarks/abc12345"
+        "url": "https://example.com/benchmarks/abc12345"
       }
     ],
     "total": 1,
