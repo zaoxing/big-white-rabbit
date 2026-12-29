@@ -67,10 +67,8 @@ curl -L -o qwen38-mlx-4bit/model-00001-of-00003.safetensors \
 curl -L -o models/Qwen3-30B-A3B-Q4_K_M.gguf \
   https://huggingface.co/Qwen/Qwen3-30B-A3B-GGUF/resolve/main/Qwen3-30B-A3B-Q4_K_M.gguf
 
-# 4. Serve (default port 1919) — ready-to-use recipes
-bwr serve --recipe 27b   # 27B dense qwen35 hybrid uncensored 4bit: 15.7 tok/s decode, 15G, n_ctx 8192, prefix-cache + continuous batching on
-bwr serve --recipe 30b   # 30B-A3B MoE qwen3moe: Metal 58.2 tok/s (MLX fallback 56.1 since 2026-10), 4bit 17G, n_ctx 8192, prefix-cache 200× on 21k, spec +7.5% on rep
-bwr serve --recipe 30b-mlx   # the same MoE on MLX weights: 54-56 tok/s, 4 concurrent 72 tok/s aggregate, prefix-cache repeat 39 ms; composes with --model-dir pooling
+# 4. Serve (default port 1919) — ready-to-use recipe
+bwr serve --recipe qwen4   # Qwen4-35B-A3B MoE on MLX 4-bit: 65 tok/s, 4 concurrent 96-98 tok/s, 33 GB, n_ctx 32768, prefix-cache + batching on (see Qwen4 below for the weights and mlx-lm)
 # or explicit:
 bwr serve -m models/Qwen3.8-27B-Uncensored-MLX-4bit/4-bit --engine mlx --ctx-size 8192 --mlx-prefix-cache --mlx-batch
 bwr serve -m models/Qwen3-30B-A3B-Q4_K_M.gguf --engine metal --ctx-size 8192 --n-seq-max 2 --kv-unified --prefix-cache --speculative
@@ -134,19 +132,17 @@ default split KV buffer each sequence gets `ctx-size / n-seq-max` tokens of cont
 raising concurrency shrinks per-request context; `/health` reports both `n_ctx` and the
 per-sequence `n_ctx_seq`. Pass `--kv-unified` to share one buffer instead. The MLX backend serves requests from independent generators by default; `--mlx-batch` decodes concurrent requests in one batched step (see the table below).
 
-## Ready-to-use recipes (bench on M1 Max 64GB; `bench` in each JSON)
+## Ready-to-use recipe (bench on M1 Max 64GB; `bench` in the JSON)
 
 | Recipe | Model | Engine | `n_ctx` | `tok/s` | Notes |
 |---|---|---|---|---|---|
-| `bwr serve --recipe 27b` | `Qwen3.8-27B-Uncensored-MLX-4bit/4-bit` `qwen35` hybrid 64L `248320` | `mlx` | `8192` `n_seq_max=4` | `15.7` | `4bit g64 15G`, fastest local 4-bit 27B (vs `MTPLX-Optimized-Speed` `14.4`); decode-only timing. `mlx_prefix_cache` on (2308-tok repeat `28.1s→71.6ms`, ~8% decode tax); `mlx_batch` on (4 concurrent: worst TTFT `11.9s→2.3s`); `spec`/`MTP` off — with the throughput gate both sit at parity with plain decode on this model (2026-10-10), so neither earns its rows. No Metal fallback: that GGUF was removed |
-| `bwr serve --recipe 30b-mlx` | `Qwen3-30B-A3B-4bit` `qwen3moe` 48L | `mlx` | `8192` `n_seq_max=4` | `54–56` | `4bit 17G`; prefill `420–470 tok/s`; `mlx_prefix_cache` on (`1329`-tok repeat `2.9s→39ms`, no decode cost); `mlx_batch` on (4 concurrent `72 tok/s` aggregate, worst TTFT `1.4s`); `spec` off (gate parks it: accept `0.30` at d4), KV f16 (`8-bit` `−14%` and not output-identical). Swept 2026-10-10, each knob byte-identical to baseline |
-| `bwr serve --recipe 30b` | `Qwen3-30B-A3B-Q4_K_M.gguf` `qwen3moe` 48L `151936` | `metal` | `8192` `n_seq_max=2 kv_unified` | `58.2` | `MLX fallback` `models/Qwen3-30B-A3B-4bit` now `56.1` (2026-10-10, 128 greedy tokens incl. prefill; the old `15.97` was mlx-lm's stream path, which greedy requests no longer take); `spec +7.5%` rep (`drafts=4`), `prefix-cache 123.22s→0.62s 200×` on `21k` |
+| `bwr serve --recipe qwen4` | `Qwen4-35B-A3B-4bit-text` MoE 40L, 256 experts | `mlx` | `32768` `n_seq_max=4` | `65` | `4bit 29G`, `33 GB` in memory; `mlx_prefix_cache` on (`3.4k`-tok repeat `7.3s→0.03s`); `mlx_batch` on (4 concurrent `96–98 tok/s`); needs mlx-lm main, see [Qwen4](#qwen4) |
 
-Recipes are `models/recipes/27b.json` / `30b.json` (JSON `EngineConfig` + `model` + `bench`); `bwr serve --recipe 27b --port 1919` or `bwr serve --recipe models/recipes/30b.json` (explicit `CLI` wins; `--receipt` is a deprecated alias). Q4_K_M remains the 30B recipe: Q8_0 fits at 8192 (30.25 GiB) but measured 34% slower decode on this Mac (llama-bench `tg128` 61.2→45.45; `bwr generate` 58.5→41.0 tok/s).
+The recipe is `models/recipes/qwen4.json` (JSON `EngineConfig` + `model` + `bench`); `bwr serve --recipe qwen4 --port 1919`, or `bwr serve --recipe path/to/your.json` for one of your own (explicit `CLI` wins; `--receipt` is a deprecated alias). The 27B and 30B recipes were retired with it; those models still run with explicit flags, as above. For the 30B GGUF, Q4_K_M is the one to use: Q8_0 fits at 8192 (30.25 GiB) but measured 34% slower decode on this Mac (llama-bench `tg128` 61.2→45.45; `bwr generate` 58.5→41.0 tok/s).
 
 ## Host adaptation & tuning
 
-Recipes are tuned on a 64 GB M1 Max. `bwr serve` / `generate` / `tune` probe the host
+The recipe is tuned on a 64 GB M1 Max. `bwr serve` / `generate` / `tune` probe the host
 (`hw.model`, `machdep.cpu.brand_string`, `hw.ncpu`, `hw.memsize`, GPU cores from
 `system_profiler`) and clamp `--ctx-size` down `8192→4096→2048→1024→512` until
 `weights + 4 GiB OS reserve + KV` fit. Use the probe directly:
