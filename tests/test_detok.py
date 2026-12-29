@@ -4,7 +4,7 @@ whole with the token that completes it, never as per-token U+FFFD."""
 from __future__ import annotations
 
 import pytest
-from bwr.engine.detok import ByteDetokenizer, TokenDetokenizer, valid_utf8
+from bigrabbit.engine.detok import ByteDetokenizer, TokenDetokenizer, valid_utf8
 
 CRAB = "🦀".encode()  # f0 9f a6 80
 JA = "日本語".encode()

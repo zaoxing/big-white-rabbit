@@ -1,6 +1,6 @@
 """MLX backend (SPEC-mlx-engine.md, M10b/M10c).
 
-Skips unless the mlx extra is installed AND BWR_MLX_MODEL names an MLX
+Skips unless the mlx extra is installed AND BR_MLX_MODEL names an MLX
 weights directory. Text-equality with the Metal backend is NOT asserted:
 different precisions may legally flip greedy argmaxes (same standard as the
 KV-quant battery). What is asserted: interface parity (admit/step/drain/
@@ -15,20 +15,20 @@ import importlib.util
 import os
 
 import pytest
-from bwr.engine import EngineConfig, RequestParams
-from bwr.engine.mlx_engine import MLXEngine, _MLXContext
+from bigrabbit.engine import EngineConfig, RequestParams
+from bigrabbit.engine.mlx_engine import MLXEngine, _MLXContext
 
-MODEL_PATH = os.environ.get("BWR_MLX_MODEL")
+MODEL_PATH = os.environ.get("BR_MLX_MODEL")
 
 needs_mlx = pytest.mark.skipif(
     importlib.util.find_spec("mlx_lm") is None,
-    reason="pip install 'big-white-rabbit[mlx]' to run MLX tests",
+    reason="pip install 'bigrabbit[mlx]' to run MLX tests",
 )
 needs_weights = pytest.mark.skipif(
     importlib.util.find_spec("mlx_lm") is None
     or not MODEL_PATH
     or not os.path.isdir(MODEL_PATH or ""),
-    reason="need mlx installed and BWR_MLX_MODEL to run MLX backend tests",
+    reason="need mlx installed and BR_MLX_MODEL to run MLX backend tests",
 )
 
 N_TOKENS = 8
@@ -39,14 +39,14 @@ def greedy(max_tokens: int = N_TOKENS) -> RequestParams:
 
 
 def test_bad_engine_name_rejected_without_weights() -> None:
-    from bwr.server.app import build_app
+    from bigrabbit.server.app import build_app
 
     with pytest.raises(ValueError, match="engine"):
         build_app(None, EngineConfig(engine="bogus"))  # type: ignore[arg-type]
 
 
 def test_mlx_engine_requires_path() -> None:
-    from bwr.server.app import build_app
+    from bigrabbit.server.app import build_app
 
     with pytest.raises(ValueError, match="mlx_model_path"):
         build_app(None, EngineConfig(engine="mlx"))  # type: ignore[arg-type]
@@ -118,7 +118,7 @@ def test_async_engine_compat() -> None:
     """AsyncEngine drives MLXEngine end to end, including context close."""
 
     async def scenario() -> tuple[list[int], bool]:
-        from bwr.engine.async_engine import AsyncEngine
+        from bigrabbit.engine.async_engine import AsyncEngine
 
         engine = MLXEngine(MODEL_PATH, EngineConfig(n_ctx=4096))
         async_engine = AsyncEngine(engine)
@@ -144,7 +144,7 @@ def test_async_engine_compat() -> None:
 def test_chat_completion_end_to_end() -> None:
     """The reported default-serve 500: chat rendering needs the tokenizer,
     not the llama Model. Proves a completion serves over HTTP."""
-    from bwr.server.app import build_app
+    from bigrabbit.server.app import build_app
     from fastapi.testclient import TestClient
 
     app = build_app(
@@ -171,7 +171,7 @@ def test_chat_completion_end_to_end() -> None:
 def test_health_geometry() -> None:
     """The exact /health failure: geometry + counters must exist so serve
     boots (default engine) instead of 500ing."""
-    from bwr.server.app import build_app
+    from bigrabbit.server.app import build_app
     from fastapi.testclient import TestClient
 
     engine = MLXEngine(MODEL_PATH, EngineConfig(n_ctx=4096))
@@ -252,7 +252,7 @@ def test_speculative_engages(spec_engine: MLXEngine) -> None:
 def test_spec_fallback_all_wrong(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every draft wrong: output still identical, recomputes ran, and the
     request fell back to plain single-token evals."""
-    from bwr.engine import mlx_engine as engine_module
+    from bigrabbit.engine import mlx_engine as engine_module
 
     probe = MLXEngine(MODEL_PATH, EngineConfig(n_ctx=4096))
     probe_id = _run(probe)
@@ -422,7 +422,7 @@ def _stub_engine(config: EngineConfig) -> MLXEngine:
     loop and the prefix cache touch, set by hand as __init__ would."""
     from collections import OrderedDict
 
-    from bwr.engine.spec_gate import SpecThroughputGate
+    from bigrabbit.engine.spec_gate import SpecThroughputGate
 
     eng = MLXEngine.__new__(MLXEngine)
     eng.config = config
@@ -456,7 +456,7 @@ def _stub_engine(config: EngineConfig) -> MLXEngine:
 
 
 def _admit(eng: MLXEngine, prompt: list[int], max_tokens: int, drafts: list[int] | None):
-    from bwr.engine.batching import RequestState
+    from bigrabbit.engine.batching import RequestState
 
     rid = eng._next_request_id
     eng._next_request_id += 1
@@ -548,7 +548,7 @@ def test_bad_knobs_are_refused_before_the_weights_load(
     """Validation runs in the constructor ahead of load(): a bad value
     fails in milliseconds naming the knob, not after the weights are in
     (mlx_kv_bits used to surface at the first request's cache build)."""
-    from bwr.engine import mlx_engine as engine_module
+    from bigrabbit.engine import mlx_engine as engine_module
 
     loaded = []
 
@@ -714,7 +714,7 @@ def test_a_diverging_prompt_misses() -> None:
 
 def _feed_only(eng: MLXEngine, prompt: list[int], max_tokens: int, stop=()):
     """A request whose tokens will be fed by hand (no forward passes)."""
-    from bwr.engine.config import StopSequenceFilter
+    from bigrabbit.engine.config import StopSequenceFilter
 
     req = _admit(eng, prompt, max_tokens=max_tokens, drafts=None)
     if stop:

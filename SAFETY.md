@@ -9,13 +9,13 @@ Off by default. The switch is read at startup:
 
 ```bash
 pip install -e ".[serve,safety]"
-bwr serve -m models/Qwen4-35B-A3B-4bit-text --safety on       # --safety off beats every other setting
-bwr serve -m models/Qwen3-30B-A3B-4bit --safety-config plan.json     # your own probes; or BWR_SAFETY_CONFIG
+br serve -m models/Qwen4-35B-A3B-4bit-text --safety on       # --safety off beats every other setting
+br serve -m models/Qwen3-30B-A3B-4bit --safety-config plan.json     # your own probes; or BR_SAFETY_CONFIG
 ```
 
-`on` uses the plan in `python/bwr/safety/guards` made for the model's architecture, and refuses to
+`on` uses the plan in `python/bigrabbit/safety/guards` made for the model's architecture, and refuses to
 start when there is none; today that is Qwen4-35B-A3B only. It runs in `active` mode, so a reply
-arrives whole once it has been reviewed. Reports go to `~/.big-white-rabbit/safety/requests.jsonl`.
+arrives whole once it has been reviewed. Reports go to `~/.bigrabbit/safety/requests.jsonl`.
 
 **Any other model needs calibrated probes of its own.** A probe is a direction in one checkpoint's activation
 space. BigRabbit's bundled guards were fitted to its CUDA checkpoints of Qwen4, Flash-Next and
@@ -49,7 +49,7 @@ BigRabbit's format. Paths are relative to the plan.
 - `scope`: `all`, `prompt`, `last_prompt`, `tool` (tool-result bodies) or `generated`.
 - `attention_layers` must be plain-attention layers. A hybrid model names the ones it has.
 - `policies`: `ipi_firewall`, `reasoning_drift`, or an importable `module:Class` subclass of
-  `bwr.safety.PolicyConfig`. Without policies the plan only reports scores.
+  `bigrabbit.safety.PolicyConfig`. Without policies the plan only reports scores.
 - `mode`: `active` holds a turn until its review ends, so nothing is streamed before that.
   `monitor` streams as usual and files the decision afterwards.
 
@@ -60,7 +60,7 @@ BigRabbit's format. Paths are relative to the plan.
 | `GET /v1/safety/tool-calls/{id}` | the decision for a call the server just returned: `recommendation` is `ask_user` or `continue` |
 | `POST /v1/safety/tool-calls/{id}/reject` | the user said no; the next request carrying that call's result is answered with the flagged text cut out of the prompt (active mode, once) |
 | `GET /v1/safety/responses/{id}` | the assessment of a reply |
-| `GET /v1/safety/notices?session_id=` | unread reply warnings of an `X-BWR-Session` |
+| `GET /v1/safety/notices?session_id=` | unread reply warnings of an `X-BR-Session` |
 
 A halted turn is a 403 (`safety_halted`); one that could not be scored is a 500
 (`monitoring_failed`). In a stream both arrive as the protocol's error event. The server never runs

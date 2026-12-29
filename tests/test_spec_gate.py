@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from bwr.engine.spec_gate import SpecThroughputGate
+from bigrabbit.engine.spec_gate import SpecThroughputGate
 
 
 def _steps(gate: SpecThroughputGate, n: int, *, draft_tps: float, plain_tps: float):

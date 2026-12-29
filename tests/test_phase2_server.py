@@ -6,20 +6,20 @@ import asyncio
 import json
 import os
 
-import bwr
+import bigrabbit
 import pytest
 
-MODEL_PATH = os.environ.get("BWR_TEST_MODEL")
+MODEL_PATH = os.environ.get("BR_TEST_MODEL")
 
 pytestmark = pytest.mark.skipif(
     not MODEL_PATH or not os.path.exists(MODEL_PATH),
-    reason="set BWR_TEST_MODEL to a .gguf path to run these",
+    reason="set BR_TEST_MODEL to a .gguf path to run these",
 )
 
 
 @pytest.fixture(scope="module")
-def model() -> bwr.Model:
-    m = bwr.Model(MODEL_PATH, bwr.ModelParams())
+def model() -> bigrabbit.Model:
+    m = bigrabbit.Model(MODEL_PATH, bigrabbit.ModelParams())
     yield m
     # Release the weights before the interpreter exits. ggml frees the Metal device from
     # a static destructor and asserts its residency sets are empty; a model still alive
@@ -30,7 +30,7 @@ def model() -> bwr.Model:
 # --- metadata strings longer than any fixed buffer ----------------------------------
 
 
-def test_long_metadata_value_is_read_in_full(model: bwr.Model) -> None:
+def test_long_metadata_value_is_read_in_full(model: bigrabbit.Model) -> None:
     """llama.cpp's string getters are snprintf-backed: they return the length the value
     WOULD need, not what was written. Reading that many bytes out of a fixed buffer is a
     stack over-read, and clamping to the buffer edge splits multi-byte UTF-8. Chat
@@ -48,7 +48,7 @@ def test_long_metadata_value_is_read_in_full(model: bwr.Model) -> None:
 # --- chat templating ---------------------------------------------------------------
 
 
-def test_apply_chat_template_renders_roles(model: bwr.Model) -> None:
+def test_apply_chat_template_renders_roles(model: bigrabbit.Model) -> None:
     out = model.apply_chat_template(
         [("system", "You are terse."), ("user", "Hi")], True
     )
@@ -62,7 +62,7 @@ def test_apply_chat_template_renders_roles(model: bwr.Model) -> None:
     assert len(without) < len(out)
 
 
-def test_apply_chat_template_rejects_empty(model: bwr.Model) -> None:
+def test_apply_chat_template_rejects_empty(model: bigrabbit.Model) -> None:
     with pytest.raises(ValueError, match="no messages"):
         model.apply_chat_template([], True)
 
@@ -70,20 +70,20 @@ def test_apply_chat_template_rejects_empty(model: bwr.Model) -> None:
 # --- async engine bridge -----------------------------------------------------------
 
 
-def _engine(model: bwr.Model, **kw: int) -> bwr.MetalEngine:
-    cfg = bwr.EngineConfig(n_ctx=kw.get("n_ctx", 1024), n_batch=kw.get("n_batch", 256),
+def _engine(model: bigrabbit.Model, **kw: int) -> bigrabbit.MetalEngine:
+    cfg = bigrabbit.EngineConfig(n_ctx=kw.get("n_ctx", 1024), n_batch=kw.get("n_batch", 256),
                            n_ubatch=kw.get("n_batch", 256), n_seq_max=kw.get("n_seq_max", 4))
-    return bwr.MetalEngine(model, cfg)
+    return bigrabbit.MetalEngine(model, cfg)
 
 
-def test_async_engine_streams_one_request(model: bwr.Model) -> None:
-    from bwr.engine.async_engine import AsyncEngine
+def test_async_engine_streams_one_request(model: bigrabbit.Model) -> None:
+    from bigrabbit.engine.async_engine import AsyncEngine
 
     async def run() -> list[str]:
         eng = AsyncEngine(_engine(model))
         await eng.start()
         try:
-            rid = await eng.submit("The capital of France is", bwr.RequestParams(max_tokens=6))
+            rid = await eng.submit("The capital of France is", bigrabbit.RequestParams(max_tokens=6))
             return [o.piece async for o in eng.stream(rid)]
         finally:
             await eng.stop()
@@ -93,10 +93,10 @@ def test_async_engine_streams_one_request(model: bwr.Model) -> None:
     assert "".join(pieces).strip()
 
 
-def test_async_engine_interleaves_concurrent_requests(model: bwr.Model) -> None:
+def test_async_engine_interleaves_concurrent_requests(model: bigrabbit.Model) -> None:
     """Three coroutines streaming at once must each get their own tokens, and the
     engine must fold them into shared decodes rather than serialising."""
-    from bwr.engine.async_engine import AsyncEngine
+    from bigrabbit.engine.async_engine import AsyncEngine
 
     prompts = ["The capital of France is", "Count: 1 2 3", "def add(a, b):"]
 
@@ -105,7 +105,7 @@ def test_async_engine_interleaves_concurrent_requests(model: bwr.Model) -> None:
         await eng.start()
         try:
             rids = [
-                await eng.submit(p, bwr.RequestParams(max_tokens=6, temp=0.0))
+                await eng.submit(p, bigrabbit.RequestParams(max_tokens=6, temp=0.0))
                 for p in prompts
             ]
 
@@ -125,14 +125,14 @@ def test_async_engine_interleaves_concurrent_requests(model: bwr.Model) -> None:
     assert decode_calls < 18, f"expected batched decodes, got {decode_calls}"
 
 
-def test_async_engine_cancel_stops_a_stream(model: bwr.Model) -> None:
-    from bwr.engine.async_engine import AsyncEngine
+def test_async_engine_cancel_stops_a_stream(model: bigrabbit.Model) -> None:
+    from bigrabbit.engine.async_engine import AsyncEngine
 
     async def run() -> int:
         eng = AsyncEngine(_engine(model))
         await eng.start()
         try:
-            rid = await eng.submit("Count slowly:", bwr.RequestParams(max_tokens=64))
+            rid = await eng.submit("Count slowly:", bigrabbit.RequestParams(max_tokens=64))
             seen = 0
             async for _ in eng.stream(rid):
                 seen += 1
@@ -147,19 +147,19 @@ def test_async_engine_cancel_stops_a_stream(model: bwr.Model) -> None:
     assert 3 <= seen < 64, f"cancel did not stop the stream: {seen} tokens"
 
 
-def test_async_engine_survives_a_bad_request(model: bwr.Model) -> None:
+def test_async_engine_survives_a_bad_request(model: bigrabbit.Model) -> None:
     """A rejected request must not kill the worker thread -- the whole point of the
     single-process design is that one bad request cannot take the server down."""
-    from bwr.engine.async_engine import AsyncEngine
+    from bigrabbit.engine.async_engine import AsyncEngine
 
     async def run() -> str:
         eng = AsyncEngine(_engine(model, n_ctx=512, n_seq_max=2))
         await eng.start()
         try:
             with pytest.raises(ValueError):
-                await eng.submit([1] * 10_000, bwr.RequestParams(max_tokens=4))
+                await eng.submit([1] * 10_000, bigrabbit.RequestParams(max_tokens=4))
             # The engine is still alive and serving.
-            rid = await eng.submit("Hello", bwr.RequestParams(max_tokens=4))
+            rid = await eng.submit("Hello", bigrabbit.RequestParams(max_tokens=4))
             return "".join([o.piece async for o in eng.stream(rid)])
         finally:
             await eng.stop()
@@ -173,7 +173,7 @@ def test_async_engine_survives_a_bad_request(model: bwr.Model) -> None:
 # --- a character spelled over several tokens reaches the pieces whole --------------
 
 
-def test_piece_bytes_join_to_the_detokenized_text(model: bwr.Model) -> None:
+def test_piece_bytes_join_to_the_detokenized_text(model: bigrabbit.Model) -> None:
     """llama.cpp's pieces are bytes; an emoji with a skin-tone modifier is
     several tokens of them. `token_to_piece` stamps U+FFFD onto each partial
     one, so the engine needs the raw bytes to join them."""
@@ -183,7 +183,7 @@ def test_piece_bytes_join_to_the_detokenized_text(model: bwr.Model) -> None:
         assert raw.decode("utf-8") == model.detokenize(ids) == text
 
 
-def test_joined_pieces_are_the_text_when_characters_span_tokens(model: bwr.Model) -> None:
+def test_joined_pieces_are_the_text_when_characters_span_tokens(model: bigrabbit.Model) -> None:
     """Every decoded or verified token is accounted through `_advance_token`,
     so feeding the emoji's ids there is the engine path minus the forward
     passes. The pieces used to read '��������' where `detokenize` read the
@@ -192,7 +192,7 @@ def test_joined_pieces_are_the_text_when_characters_span_tokens(model: bwr.Model
     assert len(ids) > 3  # byte-fallback: several tokens per character
     eng = _engine(model)
     try:
-        rid = eng.add_request("x", bwr.RequestParams(max_tokens=len(ids), temp=0.0))
+        rid = eng.add_request("x", bigrabbit.RequestParams(max_tokens=len(ids), temp=0.0))
         req = eng.state(rid)
         outs = [eng._advance_token(req, t) for t in ids]
         assert outs[-1].finished and outs[-1].finish_reason == "length"
@@ -204,11 +204,11 @@ def test_joined_pieces_are_the_text_when_characters_span_tokens(model: bwr.Model
 
 
 @pytest.fixture(scope="module")
-def client(model: bwr.Model):
+def client(model: bigrabbit.Model):
     fastapi_testclient = pytest.importorskip("fastapi.testclient")
-    from bwr.server.app import build_app
+    from bigrabbit.server.app import build_app
 
-    app = build_app(model, bwr.EngineConfig(n_ctx=1024, n_batch=256, n_ubatch=256, n_seq_max=4, engine="metal"))
+    app = build_app(model, bigrabbit.EngineConfig(n_ctx=1024, n_batch=256, n_ubatch=256, n_seq_max=4, engine="metal"))
     with fastapi_testclient.TestClient(app) as c:
         yield c
     # Leaving the context block ran the lifespan's shutdown, which closes the context.
@@ -318,12 +318,12 @@ def test_server_process_exits_cleanly() -> None:
     import textwrap
 
     script = textwrap.dedent(f"""
-        import bwr as bwr
-        from bwr.server.app import build_app
+        import bigrabbit
+        from bigrabbit.server.app import build_app
         from fastapi.testclient import TestClient
 
-        model = bwr.Model({MODEL_PATH!r}, bwr.ModelParams())
-        app = build_app(model, bwr.EngineConfig(engine="metal"))
+        model = bigrabbit.Model({MODEL_PATH!r}, bigrabbit.ModelParams())
+        app = build_app(model, bigrabbit.EngineConfig(engine="metal"))
         with TestClient(app) as c:
             r = c.post("/v1/chat/completions", json={{
                 "model": "m",
@@ -345,8 +345,8 @@ def test_server_process_exits_cleanly() -> None:
 
 def test_closed_handles_raise_instead_of_crashing() -> None:
     """close() must make later use an exception, not a null-deref inside llama.cpp."""
-    model = bwr.Model(MODEL_PATH, bwr.ModelParams())
-    ctx = bwr.Context(model, bwr.ContextParams())
+    model = bigrabbit.Model(MODEL_PATH, bigrabbit.ModelParams())
+    ctx = bigrabbit.Context(model, bigrabbit.ContextParams())
 
     ctx.close()
     assert ctx.closed

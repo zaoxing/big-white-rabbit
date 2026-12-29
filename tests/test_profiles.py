@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from bwr.server.profiles import (
+from bigrabbit.server.profiles import (
     ENGINE_FIELDS,
     ProfileError,
     ProfileStore,
@@ -50,7 +50,7 @@ def test_a_user_template_round_trips_to_disk(store, tmp_path):
 def test_a_builtin_name_on_disk_never_overrides_the_shipped_one(store, tmp_path):
     """A file claiming to define `precise` must not shadow the built-in --
     otherwise editing the file is a way around the read-only rule."""
-    path = tmp_path / ".bwr" / "profiles.json"
+    path = tmp_path / ".bigrabbit" / "profiles.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
         "templates": {"precise": {"display_name": "Hijacked", "settings": {"top_p": 0.1}}}
@@ -130,7 +130,7 @@ def test_profiles_survive_a_restart(store, tmp_path):
 
 
 def test_a_corrupt_file_does_not_stop_the_server(tmp_path):
-    path = tmp_path / ".bwr" / "profiles.json"
+    path = tmp_path / ".bigrabbit" / "profiles.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{not json")
     s = ProfileStore(tmp_path)
@@ -232,7 +232,7 @@ def test_engine_fields_cover_every_engine_config_knob():
     would be saved and then silently fail to apply."""
     from dataclasses import fields
 
-    from bwr.engine.config import EngineConfig
+    from bigrabbit.engine.config import EngineConfig
 
     knobs = {f.name for f in fields(EngineConfig)}
     excluded = set(_NOT_PROFILE_SETTINGS)
@@ -249,7 +249,7 @@ def test_sampling_settings_are_normalised_like_a_request(store):
     defaults, so it must obey the request schema's rules: `seed: -1` is the
     "random seed" idiom and is normalised the way the request field is,
     numeric strings are coerced, and the result is of the engine's type."""
-    from bwr.server.schemas import LLAMA_DEFAULT_SEED
+    from bigrabbit.server.schemas import LLAMA_DEFAULT_SEED
 
     p = store.create_profile(
         "m1", "fast",
@@ -288,9 +288,9 @@ def test_a_hand_written_file_is_normalised_on_load(tmp_path):
     """profiles.json may be edited by hand; a `seed: -1` there means the same
     thing as on a request and loads normalised, while an unreadable value is
     kept (so the user can see and fix it) rather than dropped."""
-    from bwr.server.schemas import LLAMA_DEFAULT_SEED
+    from bigrabbit.server.schemas import LLAMA_DEFAULT_SEED
 
-    path = tmp_path / ".bwr" / "profiles.json"
+    path = tmp_path / ".bigrabbit" / "profiles.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"models": {"m1": {
         "ok": {"settings": {"seed": -1, "max_tokens": "50"}, "expose_as_model": True},

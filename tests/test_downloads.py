@@ -15,8 +15,8 @@ import threading
 import time
 
 import pytest
-from bwr.server import downloads as dl
-from bwr.server.downloads import (
+from bigrabbit.server import downloads as dl
+from bigrabbit.server.downloads import (
     DownloadError,
     DownloadManager,
     HFFetcher,
@@ -77,8 +77,8 @@ def test_a_gguf_repo_gives_one_file_and_q4_k_m_unless_told():
 
 
 @pytest.mark.parametrize("files,want,message", [
-    ([{"name": "README.md", "size": 1}, {"name": "model.onnx", "size": 9}], None, "nothing in it bwr can serve"),
-    ([{"name": "config.json", "size": 1}], None, "nothing in it bwr can serve"),
+    ([{"name": "README.md", "size": 1}, {"name": "model.onnx", "size": 9}], None, "nothing in it br can serve"),
+    ([{"name": "config.json", "size": 1}], None, "nothing in it br can serve"),
     (GGUF_REPO, "q3_k", "no GGUF file matching"),
     (GGUF_REPO, "fp16", "split across several files"),
     (GGUF_REPO, "q", "matches several files"),
@@ -102,7 +102,7 @@ def test_a_colon_picks_the_quantization():
 
 
 def test_a_gguf_download_lands_where_the_pool_looks(tmp_path, monkeypatch):
-    from bwr.engine import pool
+    from bigrabbit.engine import pool
 
     calls = []
 
@@ -138,7 +138,7 @@ def test_a_repo_with_nothing_to_serve_fails_before_anything_is_written(tmp_path,
     manager = DownloadManager(tmp_path)
     task = manager.start("org/notes")
     assert _wait(lambda: manager.get(task["task_id"])["status"] == "failed")
-    assert "nothing in it bwr can serve" in manager.get(task["task_id"])["error"]
+    assert "nothing in it br can serve" in manager.get(task["task_id"])["error"]
     assert list(tmp_path.iterdir()) == []
 
 
@@ -542,7 +542,7 @@ def test_hub_queries_return_empty_when_the_hub_is_unreachable(monkeypatch):
 def test_ms_rejects_paths_that_escape_the_download_directory():
     """File paths come from a remote index, so they are validated rather than
     normalised -- a normalised traversal is still a file nobody asked for."""
-    from bwr.server.downloads import _ms_safe_relpath
+    from bigrabbit.server.downloads import _ms_safe_relpath
 
     assert _ms_safe_relpath("model.safetensors") == "model.safetensors"
     assert _ms_safe_relpath("4-bit/model.safetensors") == "4-bit/model.safetensors"
@@ -553,9 +553,9 @@ def test_ms_rejects_paths_that_escape_the_download_directory():
 
 
 def test_ms_file_listing_keeps_blobs_and_drops_ignored_formats(monkeypatch):
-    from bwr.server.downloads import MSFetcher
+    from bigrabbit.server.downloads import MSFetcher
 
-    monkeypatch.setattr("bwr.server.downloads._ms_json", lambda *a, **k: {
+    monkeypatch.setattr("bigrabbit.server.downloads._ms_json", lambda *a, **k: {
         "Data": {"Files": [
             {"Type": "blob", "Path": "model.safetensors", "Size": 100},
             {"Type": "blob", "Path": "model.gguf", "Size": 999},
@@ -570,9 +570,9 @@ def test_ms_file_listing_keeps_blobs_and_drops_ignored_formats(monkeypatch):
 def test_ms_takes_one_gguf_into_the_model_root(monkeypatch, tmp_path):
     import io
 
-    from bwr.server.downloads import DownloadManager, MSFetcher
+    from bigrabbit.server.downloads import DownloadManager, MSFetcher
 
-    monkeypatch.setattr("bwr.server.downloads._ms_json", lambda *a, **k: {
+    monkeypatch.setattr("bigrabbit.server.downloads._ms_json", lambda *a, **k: {
         "Data": {"Files": [{"Type": "blob", "Path": f["name"], "Size": f["size"]} for f in GGUF_REPO]}})
 
     class _Resp(io.BytesIO):
@@ -597,9 +597,9 @@ def test_ms_takes_one_gguf_into_the_model_root(monkeypatch, tmp_path):
 def test_ms_download_streams_files_and_reports_progress(monkeypatch, tmp_path):
     import io
 
-    from bwr.server.downloads import DownloadManager, MSFetcher
+    from bigrabbit.server.downloads import DownloadManager, MSFetcher
 
-    monkeypatch.setattr("bwr.server.downloads._ms_json", lambda *a, **k: {
+    monkeypatch.setattr("bigrabbit.server.downloads._ms_json", lambda *a, **k: {
         "Data": {"Files": [
             {"Type": "blob", "Path": "config.json", "Size": 4},
             {"Type": "blob", "Path": "4-bit/weights.safetensors", "Size": 6},
@@ -632,12 +632,12 @@ def test_ms_download_streams_files_and_reports_progress(monkeypatch, tmp_path):
 
 
 def test_ms_index_degrades_to_empty_when_unreachable(monkeypatch):
-    from bwr.server.downloads import ModelScopeIndex
+    from bigrabbit.server.downloads import ModelScopeIndex
 
     def boom(*a, **k):
         raise OSError("blocked")
 
-    monkeypatch.setattr("bwr.server.downloads._ms_json", boom)
+    monkeypatch.setattr("bigrabbit.server.downloads._ms_json", boom)
     idx = ModelScopeIndex()
     assert idx.search("qwen") == []
     assert idx.recommended() == {"trending": [], "popular": []}
@@ -647,9 +647,9 @@ def test_ms_index_degrades_to_empty_when_unreachable(monkeypatch):
 def test_ms_recommended_does_not_relabel_popular_as_trending(monkeypatch):
     """ModelScope exposes no trending ranking. An empty list is honest; the
     popular list under a second name is not."""
-    from bwr.server.downloads import ModelScopeIndex
+    from bigrabbit.server.downloads import ModelScopeIndex
 
-    monkeypatch.setattr("bwr.server.downloads._ms_json", lambda *a, **k: {
+    monkeypatch.setattr("bigrabbit.server.downloads._ms_json", lambda *a, **k: {
         "Data": {"Model": {"Models": [{"Path": "org", "Name": "m", "Downloads": 5}]}}
     })
     rec = ModelScopeIndex().recommended()
@@ -660,7 +660,7 @@ def test_ms_recommended_does_not_relabel_popular_as_trending(monkeypatch):
 def test_search_finds_both_formats_and_model_info_says_what_a_download_takes(monkeypatch):
     import types
 
-    from bwr.server.downloads import HubIndex
+    from bigrabbit.server.downloads import HubIndex
 
     def model(name, downloads):
         return types.SimpleNamespace(id=name, downloads=downloads, likes=0)
@@ -682,4 +682,4 @@ def test_search_finds_both_formats_and_model_info_says_what_a_download_takes(mon
     info = hub.model_info("a/gguf")
     assert (info["format"], info["size"], info["download_files"]) == ("gguf", 40, ["m-q4_k_m.gguf"])
     assert hub.model_info("a/mlx")["format"] == "mlx" and hub.model_info("a/mlx")["size"] == 125
-    assert "nothing in it bwr can serve" in hub.model_info("a/none")["unavailable"]
+    assert "nothing in it br can serve" in hub.model_info("a/none")["unavailable"]

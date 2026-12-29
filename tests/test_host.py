@@ -1,7 +1,7 @@
 """Weight-free tests for host probing + ctx fit adaptation (no hardware needed)."""
 
 import pytest
-from bwr.host import (
+from bigrabbit.host import (
     CTX_LADDER,
     HostCaps,
     HostFitError,
@@ -96,14 +96,14 @@ def test_describe_renders(capsys):
 
 
 def test_cmd_host_no_model(capsys):
-    from bwr.cli import _cmd_host
+    from bigrabbit.cli import _cmd_host
 
     assert _cmd_host([]) == 0
     assert "memory" in capsys.readouterr().out
 
 
 def test_cmd_host_fit_small_model(tmp_path, capsys):
-    from bwr.cli import _cmd_host
+    from bigrabbit.cli import _cmd_host
 
     tiny = tmp_path / "m.gguf"
     tiny.write_bytes(b"\0" * 1024)
@@ -112,7 +112,7 @@ def test_cmd_host_fit_small_model(tmp_path, capsys):
 
 
 def test_ctx_explicit_forms():
-    from bwr.cli import _ctx_explicit
+    from bigrabbit.cli import _ctx_explicit
 
     assert _ctx_explicit(["-m", "x", "-c", "2048"])
     assert _ctx_explicit(["--ctx-size=2048"])
@@ -122,12 +122,12 @@ def test_ctx_explicit_forms():
 
 
 def test_no_adapt_skips_probe(monkeypatch):
-    from bwr import cli
+    from bigrabbit import cli
 
     def boom(*a, **k):
         raise AssertionError("probe must not run with --no-adapt")
 
-    monkeypatch.setattr("bwr.host.probe", boom)
+    monkeypatch.setattr("bigrabbit.host.probe", boom)
     import argparse
 
     ns = argparse.Namespace(no_adapt=True, model="x.gguf", ctx_size=8192)

@@ -7,9 +7,9 @@ import pytest
 
 pytest.importorskip("safeserve")
 
-from bwr.safety import Evidence, Policy
-from bwr.safety.replay import apply_edits
-from bwr.safety.roles import call_fields
+from bigrabbit.safety import Evidence, Policy
+from bigrabbit.safety.replay import apply_edits
+from bigrabbit.safety.roles import call_fields
 
 IPI = {"tau_lo": 0.1, "tau_hi": 0.4}
 

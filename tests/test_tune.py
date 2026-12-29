@@ -1,9 +1,9 @@
-"""bwr tune logic: grid parsing, winner gate, rendering. No weights needed."""
+"""br tune logic: grid parsing, winner gate, rendering. No weights needed."""
 
 from __future__ import annotations
 
 import pytest
-from bwr.tune import depth_name, parse_depths, pick_winner, render
+from bigrabbit.tune import depth_name, parse_depths, pick_winner, render
 
 
 def test_parse_depths_default_grid():
@@ -57,12 +57,12 @@ def test_render_verdict_lines():
 
 def test_cmd_tune_mocked_end_to_end(monkeypatch, capsys):
     """_cmd_tune with model + bench mocked: exercises wiring, no weights."""
-    import bwr
-    from bwr import tune
+    import bigrabbit
+    from bigrabbit import tune
 
-    monkeypatch.setattr(bwr, "Model", lambda *a, **k: object())
+    monkeypatch.setattr(bigrabbit, "Model", lambda *a, **k: object())
     monkeypatch.setattr(
-        bwr, "ModelParams", lambda *a, **k: type("MP", (), {})()
+        bigrabbit, "ModelParams", lambda *a, **k: type("MP", (), {})()
     )
     calls = []
 
@@ -74,7 +74,7 @@ def test_cmd_tune_mocked_end_to_end(monkeypatch, capsys):
     monkeypatch.setattr(tune, "bench_one", fake_bench)
     # _cmd_tune does `from . import Model` / `from .tune import ...` at call
     # time, so patching the source modules suffices.
-    from bwr.cli import _cmd_tune
+    from bigrabbit.cli import _cmd_tune
 
     rc = _cmd_tune(["-m", "x.gguf", "--depths", "off,4", "--reps", "1"])
     assert rc == 0
@@ -84,14 +84,14 @@ def test_cmd_tune_mocked_end_to_end(monkeypatch, capsys):
 
 
 def test_cmd_tune_rejects_non_gguf(capsys):
-    from bwr.cli import _cmd_tune
+    from bigrabbit.cli import _cmd_tune
 
     assert _cmd_tune(["-m", "models/Qwen3.8-27B-MLX-4bit"]) == 2
     assert ".gguf" in capsys.readouterr().err
 
 
 def test_cmd_tune_mlx_needs_dir(capsys):
-    from bwr.cli import _cmd_tune
+    from bigrabbit.cli import _cmd_tune
 
     assert _cmd_tune(["-m", "x.gguf", "--engine", "mlx"]) == 2
     assert "weights dir" in capsys.readouterr().err
@@ -99,8 +99,8 @@ def test_cmd_tune_mlx_needs_dir(capsys):
 
 def test_cmd_tune_mlx_mocked_end_to_end(monkeypatch, capsys, tmp_path):
     """MLX path wires the weights dir through with no GGUF involved."""
-    import bwr.engine as engine_mod
-    from bwr import tune
+    import bigrabbit.engine as engine_mod
+    from bigrabbit import tune
 
     assert tune is not None
 
@@ -125,7 +125,7 @@ def test_cmd_tune_mlx_mocked_end_to_end(monkeypatch, capsys, tmp_path):
             return [1] * 8
 
     monkeypatch.setattr(engine_mod, "MLXEngine", FakeMLX)
-    from bwr.cli import _cmd_tune
+    from bigrabbit.cli import _cmd_tune
 
     rc = _cmd_tune(["-m", str(tmp_path), "--engine", "mlx",
                     "--depths", "off,2", "--reps", "1", "--max-tokens", "8"])

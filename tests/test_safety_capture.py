@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("safeserve")
 mx = pytest.importorskip("mlx.core")
 
-from bwr.engine.config import EngineConfig, RequestParams  # noqa: E402
+from bigrabbit.engine.config import EngineConfig, RequestParams  # noqa: E402
 
 MODEL = pathlib.Path("models/Qwen3-0.6B-4bit")
 pytestmark = pytest.mark.skipif(not (MODEL / "model.safetensors").exists(), reason="needs Qwen3-0.6B-4bit")
@@ -40,7 +40,7 @@ def plan(tmp_path_factory):
 
 
 def run(plan, prompts, repeat=1, max_tokens=24, **options):
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     report = plan / "out.jsonl"
     report.write_text("")
@@ -161,7 +161,7 @@ def test_a_prefix_hit_keeps_the_rows_its_prefill_skipped(plan, reference, batch)
 
 
 def test_monitoring_does_not_change_the_output(plan):
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     watched, _, _ = run(plan, PROMPTS)
     engine = MLXEngine(str(MODEL), EngineConfig(n_ctx=2048))

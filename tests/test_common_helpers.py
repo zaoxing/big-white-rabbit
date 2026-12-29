@@ -14,7 +14,7 @@ import pytest
 
 
 def test_block_text_matches_text_from_blocks() -> None:
-    from bwr.server.common import block_text, text_from_blocks
+    from bigrabbit.server.common import block_text, text_from_blocks
 
     cases = [
         ({"text": "hi"}, "hi"),
@@ -37,7 +37,7 @@ def test_block_text_matches_text_from_blocks() -> None:
 
 
 def test_sse_response_headers() -> None:
-    from bwr.server.common import SSE_HEADERS, SSE_MEDIA_TYPE, sse_response
+    from bigrabbit.server.common import SSE_HEADERS, SSE_MEDIA_TYPE, sse_response
 
     async def empty():
         if False:
@@ -51,7 +51,7 @@ def test_sse_response_headers() -> None:
 
 
 def test_count_tokens_uses_special_flags() -> None:
-    from bwr.server.common import count_tokens
+    from bigrabbit.server.common import count_tokens
 
     seen: dict = {}
 
@@ -68,7 +68,7 @@ def test_count_tokens_uses_special_flags() -> None:
 def test_submit_request_maps_errors() -> None:
     import asyncio
 
-    from bwr.server.common import submit_request
+    from bigrabbit.server.common import submit_request
     from fastapi import HTTPException
 
     class OkEngine:

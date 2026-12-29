@@ -27,20 +27,20 @@ This product includes and adapts third-party software:
 3. BigRabbit — Apache License 2.0
    Modifications Copyright 2026 Froot Lab @ UMD, Prof. Lin Yang @ UCLA
    https://github.com/ProjectDMX/BigRabbit (revision 6f383bf)
-   python/bwr/safety/ (with the probe weights in its guards/ directory),
-   python/bwr/engine/aimd.py, python/bwr/agents.py and
-   python/bwr/server/{safety,responses_api,xml_calls}.py are ported or adapted
+   python/bigrabbit/safety/ (with the probe weights in its guards/ directory),
+   python/bigrabbit/engine/aimd.py, python/bigrabbit/agents.py and
+   python/bigrabbit/server/{safety,responses_api,xml_calls}.py are ported or adapted
    from it, as noted in each file. xml_calls.py follows qwen4_detector.py from
    Qwen/Qwen4-35B-A3B (Apache License 2.0). BigRabbit is itself derived from
    FreeToken.
 
 Qwen4 Metal kernels: oMLX and MLX
 ---------------------------------
-python/bwr/engine/qwen4_kernels.py, qwen4_moe_kernels.py and qwen4_linear_kernel.py contain Metal
+python/bigrabbit/engine/qwen4_kernels.py, qwen4_moe_kernels.py and qwen4_linear_kernel.py contain Metal
 sources adapted from oMLX 0.8.5 (https://github.com/jundot/omlx), Apache License 2.0; the licence
 text is in vendor/LICENSE.omlx-Apache-2.0. Each file names its sources and what was changed.
 oMLX in turn credits mlx-serve and the mlxfast-challenge for the linear-attention kernel.
-The layer dispatch schedule in python/bwr/engine/mlx_qwen4.py also follows oMLX.
+The layer dispatch schedule in python/bigrabbit/engine/mlx_qwen4.py also follows oMLX.
 
 Their quantized matrix-vector loops follow MLX (https://github.com/ml-explore/mlx):
 

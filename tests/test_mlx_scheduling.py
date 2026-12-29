@@ -7,10 +7,10 @@ import pytest
 
 mx = pytest.importorskip("mlx.core")
 
-import bwr.engine.mlx_engine as module  # noqa: E402
-from bwr.engine.aimd import Aimd  # noqa: E402
-from bwr.engine.config import EngineConfig, RequestParams  # noqa: E402
-from bwr.engine.mlx_engine import MLXEngine, _chunks, _common_prefix  # noqa: E402
+import bigrabbit.engine.mlx_engine as module  # noqa: E402
+from bigrabbit.engine.aimd import Aimd  # noqa: E402
+from bigrabbit.engine.config import EngineConfig, RequestParams  # noqa: E402
+from bigrabbit.engine.mlx_engine import MLXEngine, _chunks, _common_prefix  # noqa: E402
 
 MODEL = pathlib.Path("models/Qwen3-0.6B-4bit")
 needs_model = pytest.mark.skipif(not (MODEL / "model.safetensors").exists(), reason="needs Qwen3-0.6B-4bit")

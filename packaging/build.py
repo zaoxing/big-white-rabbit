@@ -1,6 +1,6 @@
 """Driver for the macOS bundle's embedded Python layers.
 
-`apps/bwr-mac/Scripts/build.sh` shells out to this with three interfaces, so
+`apps/bigrabbit-mac/Scripts/build.sh` shells out to this with three interfaces, so
 they are a contract, not conveniences:
 
   --print-fingerprint        hash of the inputs that invalidate the export
@@ -10,17 +10,17 @@ they are a contract, not conveniences:
 Why the spec is generated
 =========================
 
-bwr is not published to an index, so the layer has to reference this
+br is not published to an index, so the layer has to reference this
 checkout. It cannot reference it as a DIRECTORY: venvstacks installs with
 `--only-binary :all:` and locks with hashes, and pip refuses to hash a
 directory. So this script builds a wheel first and substitutes its path for
-the committed spec's `@BWR_WHEEL@` placeholder, writing the resolved copy
+the committed spec's `@BR_WHEEL@` placeholder, writing the resolved copy
 into the build directory. The generated file is disposable; the template is
 the source of truth, and it stays free of any absolute path so it does not
 hard-code one developer's home directory.
 
 mlx-lm is bundled the same way, from the commit pinned below, for as long as
-the layers bwr serves (Qwen4) are on its main branch and in no release: a
+the layers br serves (Qwen4) are on its main branch and in no release: a
 git requirement is a source build, which `--only-binary :all:` refuses.
 """
 
@@ -54,13 +54,13 @@ FINGERPRINT_FILES = (
 # the second requirement in venvstacks.toml, and the index's wheel is used again.
 MLX_LM_REPO = "https://github.com/ml-explore/mlx-lm"
 MLX_LM_COMMIT = "bd0c171d51c5791b9640688ae23b915cf3fdf4b5"
-# bwr's own sources MUST be in here. They were not at first, and the result
+# br's own sources MUST be in here. They were not at first, and the result
 # was a bundle that built happily around a stale wheel: the app spawned
-# `bwr serve --preload first` and the embedded (older) bwr answered
+# `br serve --preload first` and the embedded (older) br answered
 # "unrecognized arguments: --preload first". Dependency metadata alone does
 # not change when the code does.
 FINGERPRINT_TREES = (
-    (REPO_ROOT / "python" / "bwr", ("*.py",)),
+    (REPO_ROOT / "python" / "bigrabbit", ("*.py",)),
     (REPO_ROOT / "csrc", ("*.cpp", "*.h", "*.metal", "*.mm")),
 )
 
@@ -84,13 +84,13 @@ WHEELHOUSE = PACKAGING / "_build" / "wheels"
 
 
 def build_wheel() -> Path:
-    """Build a bwr wheel and return its path, under a content-addressed dir.
+    """Build a br wheel and return its path, under a content-addressed dir.
 
     venvstacks installs with `--only-binary :all:` and locks with hashes, so
     the layer cannot reference this checkout as a directory -- pip refuses
     ("Can't verify hashes for these file:// requirements because they point
     to directories"). Building the wheel up front satisfies both, and pins
-    the compiled `_bwr_metal` extension to a single deterministic build.
+    the compiled `_br_metal` extension to a single deterministic build.
 
     Why the wheel lives in `wheels/<sha256[:12]>/` instead of `wheels/`:
     the project version does not move between builds, so a rebuilt wheel has
@@ -101,7 +101,7 @@ def build_wheel() -> Path:
     Hashing the content into the directory makes the requirement change
     exactly when the code does, so the lock goes stale on its own.
 
-    This does NOT make pip reinstall the wheel; see purge_installed_bwr().
+    This does NOT make pip reinstall the wheel; see purge_installed_br().
     """
     staging = WHEELHOUSE / "_staging"
     if staging.exists():
@@ -111,12 +111,12 @@ def build_wheel() -> Path:
     # cmake / pybind11 toolchain this project needs to compile csrc/.
     venv_python = REPO_ROOT / ".venv" / "bin" / "python"
     python = str(venv_python) if venv_python.exists() else sys.executable
-    print(f"  building bwr wheel with {python}", flush=True)
+    print(f"  building br wheel with {python}", flush=True)
     subprocess.run([python, "-m", "pip", "wheel", ".", "--no-deps",
                     "--wheel-dir", str(staging)], cwd=REPO_ROOT, check=True)
-    built = sorted(staging.glob("big_white_rabbit-*.whl"))
+    built = sorted(staging.glob("bigrabbit-*.whl"))
     if not built:
-        raise SystemExit(f"no bwr wheel produced in {staging}")
+        raise SystemExit(f"no br wheel produced in {staging}")
     wheel = built[-1]
     digest = hashlib.sha256(wheel.read_bytes()).hexdigest()[:12]
     final_dir = WHEELHOUSE / digest
@@ -159,18 +159,18 @@ LAYER_ROOT = PACKAGING / "_build" / "framework-mlx-base"
 LAYER_SITE = LAYER_ROOT / "lib" / "python3.11" / "site-packages"
 
 
-def purge_installed_bwr() -> None:
-    """Delete bwr from the framework layer so pip installs the new wheel.
+def purge_installed_br() -> None:
+    """Delete br from the framework layer so pip installs the new wheel.
 
     pip decides a wheel is redundant by VERSION alone:
 
-        big-white-rabbit is already installed with the same version as the
+        bigrabbit is already installed with the same version as the
         provided wheel. Use --force-reinstall to force an installation.
 
-    bwr's version does not move between builds and venvstacks exposes no
+    br's version does not move between builds and venvstacks exposes no
     --force-reinstall, so an unchanged version number was enough to make the
-    layer keep whatever bwr it had. That is how the bundle came to ship a
-    `bwr` that answered `unrecognized arguments: --preload first` while the
+    layer keep whatever br it had. That is how the bundle came to ship a
+    `br` that answered `unrecognized arguments: --preload first` while the
     freshly built wheel sitting beside it had the flag. Removing the install
     first is the only lever this side of the venvstacks CLI. It costs one
     small reinstall per export; the export itself is already gated on the
@@ -179,7 +179,11 @@ def purge_installed_bwr() -> None:
     if not LAYER_SITE.is_dir():
         return
     purged = False
-    for dist_info in LAYER_SITE.glob("big_white_rabbit-*.dist-info"):
+    # The second is the package's name before the rename to BigRabbit: a layer built
+    # then would otherwise go on carrying both.
+    installed = [*LAYER_SITE.glob("bigrabbit-*.dist-info"),
+                 *LAYER_SITE.glob("big_white_rabbit-*.dist-info")]
+    for dist_info in installed:
         record = dist_info / "RECORD"
         if record.is_file():
             for line in record.read_text().splitlines():
@@ -188,7 +192,7 @@ def purge_installed_bwr() -> None:
                     continue
                 target = LAYER_SITE / rel
                 # RECORD reaches outside site-packages for console scripts
-                # (`../../../bin/bwr`). Follow those, but never outside the
+                # (`../../../bin/br`). Follow those, but never outside the
                 # layer -- a malformed RECORD must not delete anything else.
                 try:
                     resolved = target.resolve()
@@ -199,9 +203,10 @@ def purge_installed_bwr() -> None:
                     resolved.unlink()
         shutil.rmtree(dist_info, ignore_errors=True)
         purged = True
+    shutil.rmtree(LAYER_SITE / "bigrabbit", ignore_errors=True)
     shutil.rmtree(LAYER_SITE / "bwr", ignore_errors=True)
     if purged:
-        print("  purged the previously installed bwr from framework-mlx-base",
+        print("  purged the previously installed br from framework-mlx-base",
               flush=True)
 
 
@@ -209,7 +214,7 @@ def render_spec() -> Path:
     """Write the spec with its two wheel placeholders resolved to built wheels."""
     GENERATED_SPEC.parent.mkdir(parents=True, exist_ok=True)
     wheel = build_wheel()
-    text = (SPEC_TEMPLATE.read_text().replace("@BWR_WHEEL@", wheel.as_uri())
+    text = (SPEC_TEMPLATE.read_text().replace("@BR_WHEEL@", wheel.as_uri())
             .replace("@MLX_LM_WHEEL@", build_mlx_lm_wheel().as_uri()))
     GENERATED_SPEC.write_text(text)
     return GENERATED_SPEC
@@ -234,11 +239,11 @@ def build_export() -> None:
     # caches that make an incremental rebuild bearable; the fingerprint above
     # is what decides when a rebuild is needed at all.
     # --lock-if-needed suffices because build_wheel() puts the wheel behind a
-    # content-addressed path: when bwr changes, the requirement string in the
+    # content-addressed path: when br changes, the requirement string in the
     # spec changes with it, so the lock is genuinely outdated and gets redone.
     # Third-party versions in the layer therefore only move when their own
-    # constraints do, not on every bwr edit.
-    purge_installed_bwr()
+    # constraints do, not on every br edit.
+    purge_installed_br()
     venvstacks("build", str(spec), "--lock-if-needed",
                "--build-dir", str(PACKAGING / "_build"),
                "--output-dir", str(PACKAGING / "_artifacts"))
@@ -284,7 +289,7 @@ def write_engine_commits(target: Path) -> None:
 
     target.mkdir(parents=True, exist_ok=True)
     (target / "_engine_commits.json").write_text(json.dumps({
-        "bwr": git("rev-parse", "HEAD"),
+        "br": git("rev-parse", "HEAD"),
         "describe": git("describe", "--tags", "--always", "--dirty"),
         "dirty": bool(git("status", "--porcelain")),
     }, indent=1) + "\n")

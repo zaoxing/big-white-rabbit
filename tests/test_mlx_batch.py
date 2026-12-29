@@ -12,7 +12,7 @@ from __future__ import annotations
 import pathlib
 
 import pytest
-from bwr.engine.config import EngineConfig
+from bigrabbit.engine.config import EngineConfig
 
 MODEL = pathlib.Path("models/Qwen3.8-27B-Uncensored-MLX-4bit/4-bit")
 needs_weights = pytest.mark.skipif(
@@ -40,7 +40,7 @@ class _StubCache:
 
 
 def _batch(monkeypatch):
-    from bwr.engine import mlx_batch
+    from bigrabbit.engine import mlx_batch
 
     # join() on a non-empty batch goes through _concat_batched; for
     # bookkeeping tests replace it with something that just records.
@@ -126,7 +126,7 @@ def test_step_on_empty_batch_is_an_error(monkeypatch):
 def test_batch_refuses_to_combine_with_per_request_features(kw, tmp_path):
     """Those features own a per-request cache; batching owns one shared
     batched cache. Silently picking a winner would be worse than refusing."""
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     with pytest.raises(ValueError, match="mutually exclusive"):
         MLXEngine(str(tmp_path), EngineConfig(engine="mlx", mlx_batch=True, **kw))
@@ -137,7 +137,7 @@ def test_batch_does_not_refuse_the_prefix_cache(tmp_path):
     covering the prompt, which is exactly what join() consumes. The failure
     here would be an exclusion error; a missing-weights error means the
     config was accepted and the load got further."""
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     with pytest.raises(Exception) as exc:
         MLXEngine(str(tmp_path), EngineConfig(
@@ -154,7 +154,7 @@ def test_incremental_join_matches_mlx_lm_merge():
     merge would. Getting the offset/left_padding convention wrong here
     corrupts only the SHORTER rows, which is how it hides."""
     import mlx.core as mx
-    from bwr.engine.mlx_batch import _concat_batched
+    from bigrabbit.engine.mlx_batch import _concat_batched
     from mlx_lm import load
     from mlx_lm.models.cache import ArraysCache
 
@@ -201,8 +201,8 @@ def test_batched_decode_is_output_identical():
     path -- that one uses mlx-lm's stream generator, whose numeric drift
     looks like a batching bug and already caused one false alarm."""
     import mlx.core as mx
-    from bwr.engine.config import RequestParams
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.config import RequestParams
+    from bigrabbit.engine.mlx_engine import MLXEngine
     from mlx_lm import load
 
     prompts = ["Explain in one sentence what a B-tree is.\n",
@@ -251,8 +251,8 @@ def test_prefix_cache_composes_with_batching():
     import time
 
     import mlx.core as mx
-    from bwr.engine.config import RequestParams
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.config import RequestParams
+    from bigrabbit.engine.mlx_engine import MLXEngine
     from mlx_lm import load
 
     long_prompt = ("Review this module and continue it.\n\n" + "".join(
@@ -318,10 +318,10 @@ def test_batching_degrades_quantized_kv_to_f16_with_a_warning(caplog):
     refusing a config the user reasonably expected to work."""
     import logging
 
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.mlx_engine import MLXEngine
     from mlx_lm.models.cache import QuantizedKVCache
 
-    with caplog.at_level(logging.WARNING, logger="bwr.engine.mlx_engine"):
+    with caplog.at_level(logging.WARNING, logger="bigrabbit.engine.mlx_engine"):
         eng = MLXEngine(str(MODEL), EngineConfig(
             engine="mlx", n_ctx=4096, mlx_batch=True, mlx_kv_bits=8))
     try:
@@ -339,7 +339,7 @@ def test_batching_degrades_quantized_kv_to_f16_with_a_warning(caplog):
 @needs_weights
 def test_quantized_kv_still_works_without_batching():
     """The downgrade is scoped to batching; on its own the flag still bites."""
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.mlx_engine import MLXEngine
     from mlx_lm.models.cache import QuantizedKVCache
 
     eng = MLXEngine(str(MODEL), EngineConfig(engine="mlx", n_ctx=4096, mlx_kv_bits=8))
@@ -362,8 +362,8 @@ def test_eog_marker_never_reaches_the_response_text(kw):
     yielding EOS -- which is exactly why it went unnoticed. MetalEngine
     retires with an empty piece; MLX now matches.
     """
-    from bwr.engine.config import RequestParams
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.config import RequestParams
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     eng = MLXEngine(str(MODEL), EngineConfig(engine="mlx", n_ctx=4096, **kw))
     try:
