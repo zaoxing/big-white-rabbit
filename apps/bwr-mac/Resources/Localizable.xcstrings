@@ -6093,6 +6093,30 @@
         }
       }
     },
+    "downloads.formats.hint" : {
+      "comment" : "Hint under the repo input on the Downloads screen: which repo formats work and how to pick a GGUF quantization",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MLX or GGUF repos. From a GGUF repo one file is downloaded: Q4_K_M, or the one you name, as in org/repo-GGUF:Q8_0."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Репозитории MLX или GGUF. Из репозитория GGUF загружается один файл: Q4_K_M или указанный вами, например org/repo-GGUF:Q8_0."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支持 MLX 或 GGUF 仓库。GGUF 仓库只下载一个文件：默认 Q4_K_M，也可指定，例如 org/repo-GGUF:Q8_0。"
+          }
+        }
+      }
+    },
     "downloads.hf.mirror.placeholder" : {
       "comment" : "Placeholder for the HF mirror endpoint input",
       "extractionState" : "manual",
