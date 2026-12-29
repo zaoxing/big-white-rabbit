@@ -17,10 +17,23 @@ download from the inside, which is the only way to stop it mid-file.
 The total is taken from the repo's file metadata up front rather than
 accumulated from the bars, because bars appear one file at a time and a
 percentage that rebases every file is worse than none.
+
+What gets fetched
+-----------------
+The pool serves two shapes (engine/pool.py): a directory with `config.json`
+(MLX) and a `.gguf` file directly in the model directory (Metal). A repo's
+file listing decides which one a download is (`plan_download`): an MLX repo is
+taken whole, minus other formats; from a GGUF repo, which usually holds one
+file per quantization, exactly one file is taken and put where the pool looks.
+`org/repo:Q8_0` picks the quantization. A repo with neither is refused before
+anything is written, and so is an MLX model of a type this build's mlx-lm
+cannot run: the alternative is a download that "completes" into something that
+never appears in the model list.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
 import re
@@ -42,8 +55,111 @@ DEFAULT_IGNORE = (
 )
 
 
+# Tried in this order when a GGUF repo is asked for without a quantization.
+# Q4_K_M first: it is what the 30B was tuned on (README: Q8_0 fits and decodes
+# 34% slower).
+GGUF_PREFERENCE = ("Q4_K_M", "Q4_K_S", "Q5_K_M", "Q4_0", "Q6_K", "Q8_0")
+_GGUF_SHARD = re.compile(r"-\d{5}-of-\d{5}\.gguf$", re.IGNORECASE)
+
+
 class DownloadError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What one download fetches: `files` are the listing's {"name", "size"} rows."""
+
+    kind: str  # "mlx": the repo into its own directory | "gguf": one file into the model root
+    files: list[dict[str, Any]]
+
+    @property
+    def size(self) -> int:
+        return sum(int(f.get("size") or 0) for f in self.files)
+
+
+def split_repo(target: str) -> tuple[str, str | None]:
+    """`org/repo:Q4_K_M` -> (`org/repo`, `Q4_K_M`); the part after the colon picks a GGUF file."""
+    repo, _, want = (target or "").strip().partition(":")
+    return repo.strip(), want.strip() or None
+
+
+def plan_download(repo_id: str, files: list[dict[str, Any]], want: str | None = None) -> Plan:
+    """Decide what to fetch from a repo's listing. DownloadError if the pool could serve nothing."""
+    names = [f["name"] for f in files]
+    is_mlx = any(n.split("/")[-1] == "config.json" for n in names) and any(
+        n.endswith((".safetensors", ".npz")) for n in names)
+    if is_mlx and not want:
+        return Plan("mlx", [f for f in files if not _ignored(f["name"])])
+    # A vision projector is a GGUF file and not a model.
+    ggufs = [f for f in files if f["name"].lower().endswith(".gguf")
+             and "mmproj" not in f["name"].lower()]
+    whole = [f for f in ggufs if not _GGUF_SHARD.search(f["name"])]
+    if want:
+        key = want.lower()
+        picks = [f for f in ggufs if f["name"].split("/")[-1].lower() == key] or [
+            f for f in whole if key in f["name"].lower()]
+        if not picks and any(key in f["name"].lower() for f in ggufs):
+            raise DownloadError(
+                f"{repo_id}: {want} is split across several files, which bwr cannot load; "
+                f"pick a single-file quantization{_choices(whole)}")
+        if not picks:
+            raise DownloadError(f"{repo_id} has no GGUF file matching {want!r}{_choices(whole)}")
+        if len(picks) > 1:
+            raise DownloadError(f"{repo_id}: {want!r} matches several files{_choices(picks)}")
+        return Plan("gguf", picks)
+    if not ggufs:
+        raise DownloadError(
+            f"{repo_id} has neither MLX weights (config.json with safetensors) nor a GGUF "
+            "file, so there is nothing in it bwr can serve")
+    if not whole:
+        raise DownloadError(
+            f"{repo_id} only has GGUF files split into parts, which bwr cannot load")
+    if len(whole) == 1:
+        return Plan("gguf", whole)
+    for quant in GGUF_PREFERENCE:
+        picks = [f for f in whole if quant.lower() in f["name"].lower()]
+        if len(picks) == 1:
+            return Plan("gguf", picks)
+    raise DownloadError(
+        f"{repo_id} has several GGUF files and none is a usual default; name one as "
+        f"{repo_id}:<quantization>{_choices(whole)}")
+
+
+def _choices(files: list[dict[str, Any]]) -> str:
+    if not files:
+        return ""
+    names = sorted(f["name"].split("/")[-1] for f in files)
+    return " (available: " + ", ".join(names[:12]) + (", ..." if len(names) > 12 else "") + ")"
+
+
+def unsupported_reason(config: dict[str, Any]) -> str | None:
+    """Why this build cannot run the MLX model with this `config.json`, or None if it can.
+
+    None too when mlx-lm is not installed: nothing can be said, and the download is not
+    this function's to block.
+    """
+    model_type = config.get("model_type")
+    try:
+        import mlx_lm
+    except ImportError:
+        return None
+    if not isinstance(model_type, str) or not model_type:
+        return None
+    from ..engine import mlx_qwen4
+
+    if model_type == mlx_qwen4.MODEL_TYPE and not mlx_qwen4.register():
+        return ("Qwen4 needs an mlx-lm newer than the installed "
+                f"{getattr(mlx_lm, '__version__', '?')} (README, Qwen4)")
+    try:
+        from mlx_lm.models import MODEL_REMAPPING as remap
+    except ImportError:
+        from mlx_lm.utils import MODEL_REMAPPING as remap
+    module = remap.get(model_type, model_type)
+    if importlib.util.find_spec(f"mlx_lm.models.{module}") is None:
+        return (f"model type {model_type!r} is not one mlx-lm "
+                f"{getattr(mlx_lm, '__version__', '?')} can run")
+    return None
 
 
 class _Cancelled(RuntimeError):
@@ -73,6 +189,15 @@ class Task:
     # routes carry no token of their own, and resubmitting with None turned
     # a retry of a gated download into a 401 the first attempt never had.
     _token: str | None = field(default=None, repr=False)
+
+    @property
+    def repo(self) -> str:
+        """The repo to fetch from: `repo_id` without a `:quantization`."""
+        return split_repo(self.repo_id)[0]
+
+    @property
+    def want(self) -> str | None:
+        return split_repo(self.repo_id)[1]
 
     @property
     def progress(self) -> float:
@@ -164,7 +289,7 @@ class DownloadManager:
                 "is nowhere to download to"
             )
         repo_id = (repo_id or "").strip()
-        if not repo_id:
+        if not split_repo(repo_id)[0]:
             raise DownloadError("repo_id is required")
         with self._lock:
             for t in self._tasks.values():
@@ -173,7 +298,9 @@ class DownloadManager:
             task = Task(
                 task_id=uuid.uuid4().hex[:12],
                 repo_id=repo_id,
-                local_dir=str(self.model_dir / _safe_dirname(repo_id)),
+                # Where an MLX repo goes. A GGUF file goes beside it, in the
+                # model root; the fetcher corrects this once it knows which.
+                local_dir=str(self.model_dir / _safe_dirname(split_repo(repo_id)[0])),
                 _token=token or None,
             )
             self._tasks[task.task_id] = task
@@ -248,6 +375,11 @@ class DownloadManager:
         # model root, and refuse the root itself.
         if target == root or root not in target.parents:
             raise DownloadError(f"{name!r} is not inside the model directory")
+        # A Metal model is listed by its file's stem (engine/pool.py).
+        gguf = target.with_name(target.name + ".gguf")
+        if not target.is_dir() and target.parent == root and gguf.is_file():
+            gguf.unlink()
+            return True
         if not target.is_dir():
             return False
         shutil.rmtree(target)
@@ -304,15 +436,57 @@ class HFFetcher:
     def fetch(self, task: Task, token: str | None) -> None:
         from huggingface_hub import snapshot_download
 
-        task.total_size = self._repo_size(task.repo_id, token)
-        snapshot_download(
-            repo_id=task.repo_id,
-            local_dir=task.local_dir,
-            token=token or None,
-            endpoint=self.endpoint,
-            ignore_patterns=list(DEFAULT_IGNORE),
-            tqdm_class=_make_tqdm(task),
-        )
+        common = {"repo_id": task.repo, "token": token or None, "endpoint": self.endpoint,
+                  "tqdm_class": _make_tqdm(task)}
+        files = self._listing(task.repo, token)
+        if files is None:
+            # No listing (offline, or a Hub error the download will state better): fetch
+            # as an MLX repo and let snapshot_download raise what is wrong.
+            task.total_size = self._repo_size(task.repo, token)
+            snapshot_download(local_dir=task.local_dir, ignore_patterns=list(DEFAULT_IGNORE), **common)
+            return
+        plan = plan_download(task.repo, files, task.want)
+        task.total_size = plan.size
+        if plan.kind == "mlx":
+            self._check_runnable(task.repo, files, token)
+            snapshot_download(local_dir=task.local_dir, ignore_patterns=list(DEFAULT_IGNORE), **common)
+            return
+        name = plan.files[0]["name"]
+        root = Path(task.local_dir).parent
+        task.local_dir = str(root / _safe_gguf_name(name))
+        snapshot_download(local_dir=str(root), allow_patterns=[name], **common)
+        fetched = root / _ms_safe_relpath(name)
+        if fetched != Path(task.local_dir) and fetched.is_file():
+            fetched.replace(task.local_dir)
+
+    def _listing(self, repo_id: str, token: str | None) -> list[dict[str, Any]] | None:
+        """The repo's files as {"name", "size"}, or None if the Hub would not say."""
+        try:
+            from huggingface_hub import HfApi
+
+            info = HfApi(endpoint=self.endpoint, token=token or None).model_info(
+                repo_id, files_metadata=True)
+        except Exception as exc:  # noqa: BLE001 - see fetch()
+            logger.info("hub listing for %s failed: %s", repo_id, exc)
+            return None
+        return _sibling_rows(info)
+
+    def _check_runnable(self, repo_id: str, files: list[dict[str, Any]], token: str | None) -> None:
+        """Refuse an MLX model this build cannot run, before its weights are fetched."""
+        from huggingface_hub import hf_hub_download
+
+        configs = sorted((f["name"] for f in files if f["name"].split("/")[-1] == "config.json"),
+                         key=lambda n: n.count("/"))
+        try:
+            # Into the Hub cache, not the model directory: a directory holding only a
+            # config.json would be listed as a model.
+            path = hf_hub_download(repo_id, configs[0], token=token or None, endpoint=self.endpoint)
+            config = json.loads(Path(path).read_text())
+        except Exception as exc:  # noqa: BLE001 - not knowing is no reason to refuse
+            logger.info("could not read %s's config.json before downloading: %s", repo_id, exc)
+            return
+        if reason := unsupported_reason(config):
+            raise DownloadError(f"{repo_id}: {reason}")
 
     def _repo_size(self, repo_id: str, token: str | None) -> int:
         """Total bytes of the files this download will actually fetch."""
@@ -382,41 +556,61 @@ class MSFetcher:
     def __init__(self, base: str | None = None) -> None:
         self.base = (base or MS_BASE).rstrip("/")
 
-    def files(self, repo_id: str, token: str | None = None) -> list[dict[str, Any]]:
+    def listing(self, repo_id: str, token: str | None = None) -> list[dict[str, Any]]:
+        """Every file of the repo as {"name", "size"}."""
         url = f"{self.base}/models/{repo_id}/repo/files?Revision=master"
         data = _ms_json(url, token) or {}
-        out = []
-        for f in ((data.get("Data") or {}).get("Files") or []):
-            if f.get("Type") != "blob":
-                continue
-            path = f.get("Path") or f.get("Name") or ""
-            if not path or _ignored(path):
-                continue
-            out.append({"path": path, "size": int(f.get("Size") or 0)})
-        return out
+        return [
+            {"name": path, "size": int(f.get("Size") or 0)}
+            for f in ((data.get("Data") or {}).get("Files") or [])
+            if f.get("Type") == "blob" and (path := f.get("Path") or f.get("Name") or "")
+        ]
+
+    def files(self, repo_id: str, token: str | None = None) -> list[dict[str, Any]]:
+        """The files an MLX download of the repo takes, as {"path", "size"}."""
+        return [{"path": f["name"], "size": f["size"]}
+                for f in self.listing(repo_id, token) if not _ignored(f["name"])]
 
     def fetch(self, task: Task, token: str | None) -> None:
         import urllib.request
 
-        files = self.files(task.repo_id, token)
-        if not files:
-            raise DownloadError(f"{task.repo_id} lists no downloadable files")
-        task.total_size = sum(f["size"] for f in files)
+        listing = self.listing(task.repo, token)
+        if not listing:
+            raise DownloadError(f"{task.repo} lists no downloadable files")
+        plan = plan_download(task.repo, listing, task.want)
+        task.total_size = plan.size
         root = Path(task.local_dir)
         headers = {"User-Agent": "bwr"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
 
-        for entry in files:
+        def address(rel: str) -> str:
+            return (f"{self.base}/models/{task.repo}/repo"
+                    f"?Revision=master&FilePath={urllib.parse.quote(rel)}")
+
+        if plan.kind == "gguf":
+            root = root.parent
+            task.local_dir = str(root / _safe_gguf_name(plan.files[0]["name"]))
+        else:
+            configs = sorted((f["name"] for f in plan.files if f["name"].split("/")[-1] == "config.json"),
+                             key=lambda n: n.count("/"))
+            try:
+                req = urllib.request.Request(address(_ms_safe_relpath(configs[0])), headers=headers)
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    config = json.loads(resp.read())
+            except Exception as exc:  # noqa: BLE001 - not knowing is no reason to refuse
+                logger.info("could not read %s's config.json before downloading: %s", task.repo, exc)
+                config = {}
+            if reason := unsupported_reason(config):
+                raise DownloadError(f"{task.repo}: {reason}")
+
+        for entry in plan.files:
             if task._cancel.is_set():
                 raise _Cancelled(task.task_id)
-            rel = _ms_safe_relpath(entry["path"])
-            dest = root / rel
+            rel = _ms_safe_relpath(entry["name"])
+            dest = Path(task.local_dir) if plan.kind == "gguf" else root / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
-            url = (
-                f"{self.base}/models/{task.repo_id}/repo"
-                f"?Revision=master&FilePath={urllib.parse.quote(rel)}"
-            )
+            url = address(rel)
             req = urllib.request.Request(url, headers=headers)
             # Written to a temp name and renamed, so an interrupted file is
             # never left looking complete to the model loader.
@@ -508,6 +702,19 @@ class ModelScopeIndex:
         }
 
 
+def _safe_gguf_name(path: str) -> str:
+    """The file name a GGUF from a repo listing gets in the model root."""
+    name = re.sub(r"[^A-Za-z0-9._-]", "-", path.replace("\\", "/").split("/")[-1]).lstrip(".-")
+    if not name.lower().endswith(".gguf") or len(name) <= len(".gguf"):
+        raise DownloadError(f"cannot derive a file name from {path!r}")
+    return name
+
+
+def _sibling_rows(info: Any) -> list[dict[str, Any]]:
+    return [{"name": f.rfilename, "size": int(getattr(f, "size", 0) or 0)}
+            for f in (getattr(info, "siblings", None) or [])]
+
+
 def _ignored(filename: str) -> bool:
     from fnmatch import fnmatch
 
@@ -580,11 +787,13 @@ class HubIndex:
     error dialog over a feature the user did not invoke.
     """
 
-    #: Only MLX-format repos are worth listing -- bwr cannot serve the rest.
+    #: Only MLX-format repos are recommended; a search also finds GGUF ones,
+    #: the other format bwr serves.
     #: Passed as `filter=`, not `library=`: huggingface_hub 1.x has no
     #: `library` parameter, and the TypeError it raised was swallowed by the
     #: degradation below, so every browse screen was silently empty.
     LIBRARY_FILTER = "mlx"
+    SEARCH_FILTERS = ("mlx", "gguf")
 
     def __init__(self, endpoint: str | None = None, token: str | None = None) -> None:
         self.endpoint = endpoint or None
@@ -596,17 +805,17 @@ class HubIndex:
         return HfApi(endpoint=self.endpoint, token=self.token)
 
     def search(self, query: str, limit: int = 30) -> list[dict[str, Any]]:
-        try:
-            models = self._api().list_models(
-                search=query or None, filter=self.LIBRARY_FILTER,
-                sort="downloads", limit=limit,
-            )
-            return [_model_row(m) for m in models]
-        except Exception as exc:  # noqa: BLE001 - offline or rate-limited:
-            # an empty list, but LOGGED. Silently swallowing this is how a
-            # wrong argument name read as "the Hub returned nothing".
-            logger.warning("hub search failed: %s: %s", type(exc).__name__, exc)
-            return []
+        rows: dict[str, dict[str, Any]] = {}
+        for fmt in self.SEARCH_FILTERS:
+            try:
+                for m in self._api().list_models(
+                        search=query or None, filter=fmt, sort="downloads", limit=limit):
+                    rows.setdefault(m.id, {**_model_row(m), "format": fmt})
+            except Exception as exc:  # noqa: BLE001 - offline or rate-limited:
+                # an empty list, but LOGGED. Silently swallowing this is how a
+                # wrong argument name read as "the Hub returned nothing".
+                logger.warning("hub search (%s) failed: %s: %s", fmt, type(exc).__name__, exc)
+        return sorted(rows.values(), key=lambda r: -(r["downloads"] or 0))[:limit]
 
     def recommended(self, limit: int = 20) -> dict[str, list[dict[str, Any]]]:
         def _listed(sort: str) -> list[dict[str, Any]]:
@@ -631,11 +840,13 @@ class HubIndex:
             # as absent, but a transport failure is worth a line in the log.
             logger.info("hub model_info(%s) failed: %s", repo_id, exc)
             return None
-        files = [
-            {"name": f.rfilename, "size": int(getattr(f, "size", 0) or 0)}
-            for f in (getattr(info, "siblings", None) or [])
-        ]
-        total = sum(f["size"] for f in files if not _ignored(f["name"]))
+        files = _sibling_rows(info)
+        # What a download of this repo would take, or why there is none to take.
+        try:
+            plan, reason = plan_download(info.id, files), None
+            total = plan.size
+        except DownloadError as exc:
+            plan, reason, total = None, str(exc), 0
         return {
             "repo_id": info.id,
             "name": info.id.split("/")[-1],
@@ -646,4 +857,7 @@ class HubIndex:
             "files": files,
             "gated": bool(getattr(info, "gated", False)),
             "tags": list(getattr(info, "tags", None) or []),
+            "format": plan.kind if plan else None,
+            "download_files": [f["name"] for f in plan.files] if plan else [],
+            "unavailable": reason,
         }

@@ -224,6 +224,12 @@ private struct AddFromHFSection: View {
                         .buttonStyle(.bwr(.primary))
                         .disabled(repoText.isEmpty || isStarting)
                     }
+                    Text(String(localized: "downloads.formats.hint",
+                                defaultValue: "MLX or GGUF repos. From a GGUF repo one file is downloaded: Q4_K_M, or the one you name, as in org/repo-GGUF:Q8_0.",
+                                comment: "Hint under the repo input on the Downloads screen: which repo formats work and how to pick a GGUF quantization"))
+                        .font(.bwrText(11))
+                        .foregroundStyle(theme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                     if showsDropdown {
                         SearchDropdown(
                             results: searchResults,
@@ -380,6 +386,12 @@ private struct AddFromMSSection: View {
                         .buttonStyle(.bwr(.primary))
                         .disabled(repoText.isEmpty || isStarting)
                     }
+                    Text(String(localized: "downloads.formats.hint",
+                                defaultValue: "MLX or GGUF repos. From a GGUF repo one file is downloaded: Q4_K_M, or the one you name, as in org/repo-GGUF:Q8_0.",
+                                comment: "Hint under the repo input on the Downloads screen: which repo formats work and how to pick a GGUF quantization"))
+                        .font(.bwrText(11))
+                        .foregroundStyle(theme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                     if showsDropdown {
                         SearchDropdown(
                             results: searchResults,
