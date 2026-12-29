@@ -34,9 +34,145 @@ def _wait(predicate, timeout: float = 5.0) -> bool:
     return False
 
 
+@pytest.fixture(autouse=True)
+def no_hub_listing(monkeypatch):
+    """The Hub is not asked what a repo holds unless a test says what it would answer."""
+    monkeypatch.setattr(HFFetcher, "_listing", lambda self, repo, token: None)
+
+
 @pytest.fixture
 def manager(tmp_path):
     return DownloadManager(tmp_path)
+
+
+def rows(**sizes):
+    return [{"name": name.replace("__", "/"), "size": size} for name, size in sizes.items()]
+
+
+MLX_REPO = [{"name": "config.json", "size": 5}, {"name": "model.safetensors", "size": 100},
+            {"name": "tokenizer.json", "size": 20}, {"name": "extra.gguf", "size": 900}]
+GGUF_REPO = [{"name": "README.md", "size": 1}, {"name": "m-q2_k.gguf", "size": 30},
+             {"name": "m-q4_k_m.gguf", "size": 40}, {"name": "m-q8_0.gguf", "size": 80},
+             {"name": "m-fp16-00001-of-00002.gguf", "size": 99},
+             {"name": "m-fp16-00002-of-00002.gguf", "size": 99},
+             {"name": "mmproj-m-q4_k_m.gguf", "size": 9}]
+
+
+# -- what a download takes -----------------------------------------------------
+
+
+def test_an_mlx_repo_is_taken_whole_without_other_formats():
+    plan = dl.plan_download("org/m", MLX_REPO)
+    assert plan.kind == "mlx" and plan.size == 125
+    assert [f["name"] for f in plan.files] == ["config.json", "model.safetensors", "tokenizer.json"]
+
+
+def test_a_gguf_repo_gives_one_file_and_q4_k_m_unless_told():
+    assert [f["name"] for f in dl.plan_download("org/m", GGUF_REPO).files] == ["m-q4_k_m.gguf"]
+    for want in ("Q8_0", "q8_0", "m-q8_0.gguf"):
+        plan = dl.plan_download("org/m", GGUF_REPO, want)
+        assert plan.kind == "gguf" and [f["name"] for f in plan.files] == ["m-q8_0.gguf"]
+    # The stray GGUF in an MLX repo can still be asked for by name.
+    assert dl.plan_download("org/m", MLX_REPO, "extra.gguf").kind == "gguf"
+
+
+@pytest.mark.parametrize("files,want,message", [
+    ([{"name": "README.md", "size": 1}, {"name": "model.onnx", "size": 9}], None, "nothing in it bwr can serve"),
+    ([{"name": "config.json", "size": 1}], None, "nothing in it bwr can serve"),
+    (GGUF_REPO, "q3_k", "no GGUF file matching"),
+    (GGUF_REPO, "fp16", "split across several files"),
+    (GGUF_REPO, "q", "matches several files"),
+    (GGUF_REPO[4:6], None, "split into parts"),
+    ([{"name": "a-iq3_xs.gguf", "size": 1}, {"name": "a-iq2_m.gguf", "size": 1}], None, "name one as org/m:"),
+])
+def test_a_repo_with_nothing_to_serve_is_refused_with_the_reason(files, want, message):
+    with pytest.raises(DownloadError, match=message):
+        dl.plan_download("org/m", files, want)
+
+
+def test_the_refusal_names_the_files_there_are():
+    with pytest.raises(DownloadError, match=r"available: m-q2_k.gguf, m-q4_k_m.gguf, m-q8_0.gguf\)"):
+        dl.plan_download("org/m", GGUF_REPO, "q3_k")
+
+
+def test_a_colon_picks_the_quantization():
+    assert dl.split_repo(" org/m:Q8_0 ") == ("org/m", "Q8_0")
+    assert dl.split_repo("org/m") == ("org/m", None)
+    assert dl.split_repo("org/m:") == ("org/m", None)
+
+
+def test_a_gguf_download_lands_where_the_pool_looks(tmp_path, monkeypatch):
+    from bwr.engine import pool
+
+    calls = []
+
+    def fake_snapshot(**kwargs):
+        calls.append(kwargs)
+        for name in kwargs["allow_patterns"]:
+            target = tmp_path / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"GGUF")
+        return kwargs["local_dir"]
+
+    nested = [{"name": "quants/m-q4_k_m.gguf", "size": 40}, {"name": "quants/m-q8_0.gguf", "size": 80}]
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fake_snapshot)
+    monkeypatch.setattr(HFFetcher, "_listing", lambda self, repo, token: nested)
+    manager = DownloadManager(tmp_path)
+    task = manager.start("org/m-GGUF:q8_0")
+    assert _wait(lambda: manager.get(task["task_id"])["status"] == "completed"), manager.get(task["task_id"])
+    done = manager.get(task["task_id"])
+    assert calls[0]["repo_id"] == "org/m-GGUF" and calls[0]["allow_patterns"] == ["quants/m-q8_0.gguf"]
+    assert calls[0]["local_dir"] == str(tmp_path)
+    assert done["total_size"] == 80 and done["local_dir"] == str(tmp_path / "m-q8_0.gguf")
+    assert [(e.model_id, e.kind) for e in pool.discover(tmp_path)] == [("m-q8_0", "metal")]
+    # The model list names it by its stem, and that is what a delete is given.
+    assert manager.delete_model("m-q8_0") is True and not (tmp_path / "m-q8_0.gguf").exists()
+
+
+def test_a_repo_with_nothing_to_serve_fails_before_anything_is_written(tmp_path, monkeypatch):
+    def fake_snapshot(**kwargs):
+        raise AssertionError("nothing should be fetched")
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fake_snapshot)
+    monkeypatch.setattr(HFFetcher, "_listing", lambda self, repo, token: [{"name": "README.md", "size": 1}])
+    manager = DownloadManager(tmp_path)
+    task = manager.start("org/notes")
+    assert _wait(lambda: manager.get(task["task_id"])["status"] == "failed")
+    assert "nothing in it bwr can serve" in manager.get(task["task_id"])["error"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_mlx_model_this_build_cannot_run_is_refused_before_its_weights(tmp_path, monkeypatch):
+    pytest.importorskip("mlx_lm")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    fetched = []
+
+    def fake_config(repo_id, filename, **kwargs):
+        path = cache / f"{repo_id.split('/')[-1]}.json"  # the two downloads run at once
+        path.write_text('{"model_type": "%s"}' % ("qwen3" if "good" in repo_id else "not_a_model"))
+        return str(path)
+
+    def fake_snapshot(**kwargs):
+        fetched.append(kwargs["repo_id"])
+        return kwargs["local_dir"]
+
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", fake_config)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fake_snapshot)
+    monkeypatch.setattr(HFFetcher, "_listing", lambda self, repo, token: MLX_REPO)
+    manager = DownloadManager(tmp_path / "models")
+    bad, good = manager.start("org/bad"), manager.start("org/good")
+    assert _wait(lambda: manager.get(bad["task_id"])["status"] == "failed")
+    assert "'not_a_model' is not one mlx-lm" in manager.get(bad["task_id"])["error"]
+    assert _wait(lambda: manager.get(good["task_id"])["status"] == "completed")
+    assert fetched == ["org/good"]
+
+
+def test_only_a_known_unrunnable_type_is_a_reason():
+    pytest.importorskip("mlx_lm")
+    assert dl.unsupported_reason({"model_type": "qwen3"}) is None
+    assert dl.unsupported_reason({}) is None
+    assert "not one mlx-lm" in dl.unsupported_reason({"model_type": "whisper"})
 
 
 # -- directory naming and path safety ----------------------------------------
@@ -431,6 +567,33 @@ def test_ms_file_listing_keeps_blobs_and_drops_ignored_formats(monkeypatch):
     assert [f["path"] for f in files] == ["model.safetensors", "config.json"]
 
 
+def test_ms_takes_one_gguf_into_the_model_root(monkeypatch, tmp_path):
+    import io
+
+    from bwr.server.downloads import DownloadManager, MSFetcher
+
+    monkeypatch.setattr("bwr.server.downloads._ms_json", lambda *a, **k: {
+        "Data": {"Files": [{"Type": "blob", "Path": f["name"], "Size": f["size"]} for f in GGUF_REPO]}})
+
+    class _Resp(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    asked = []
+
+    def fake_open(req, timeout=60):
+        asked.append(req.full_url.split("FilePath=")[1])
+        return _Resp(b"G" * 40)
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_open)
+    m = DownloadManager(tmp_path, fetcher=MSFetcher())
+    task = m.start("org/m-GGUF")
+    assert _wait(lambda: m.get(task["task_id"])["status"] == "completed"), m.get(task["task_id"])
+    assert asked == ["m-q4_k_m.gguf"]
+    assert m.get(task["task_id"])["total_size"] == 40
+    assert [p.name for p in tmp_path.iterdir()] == ["m-q4_k_m.gguf"]
+
+
 def test_ms_download_streams_files_and_reports_progress(monkeypatch, tmp_path):
     import io
 
@@ -492,3 +655,31 @@ def test_ms_recommended_does_not_relabel_popular_as_trending(monkeypatch):
     rec = ModelScopeIndex().recommended()
     assert rec["trending"] == []
     assert [m["repo_id"] for m in rec["popular"]] == ["org/m"]
+
+
+def test_search_finds_both_formats_and_model_info_says_what_a_download_takes(monkeypatch):
+    import types
+
+    from bwr.server.downloads import HubIndex
+
+    def model(name, downloads):
+        return types.SimpleNamespace(id=name, downloads=downloads, likes=0)
+
+    class Api:
+        def list_models(self, search=None, filter=None, sort=None, limit=None):
+            return {"mlx": [model("a/mlx", 5), model("a/both", 9)],
+                    "gguf": [model("a/gguf", 7), model("a/both", 9)]}[filter]
+
+        def model_info(self, repo_id, files_metadata=False):
+            files = {"a/gguf": GGUF_REPO, "a/mlx": MLX_REPO, "a/none": [{"name": "README.md", "size": 1}]}
+            return types.SimpleNamespace(id=repo_id, siblings=[
+                types.SimpleNamespace(rfilename=f["name"], size=f["size"]) for f in files[repo_id]])
+
+    monkeypatch.setattr(HubIndex, "_api", lambda self: Api())
+    hub = HubIndex()
+    assert [(r["repo_id"], r["format"]) for r in hub.search("a")] == [
+        ("a/both", "mlx"), ("a/gguf", "gguf"), ("a/mlx", "mlx")]
+    info = hub.model_info("a/gguf")
+    assert (info["format"], info["size"], info["download_files"]) == ("gguf", 40, ["m-q4_k_m.gguf"])
+    assert hub.model_info("a/mlx")["format"] == "mlx" and hub.model_info("a/mlx")["size"] == 125
+    assert "nothing in it bwr can serve" in hub.model_info("a/none")["unavailable"]

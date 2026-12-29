@@ -144,6 +144,24 @@ per-sequence `n_ctx_seq`. Pass `--kv-unified` to share one buffer instead. The M
 
 Recipes are `models/recipes/27b.json` / `30b.json` (JSON `EngineConfig` + `model` + `bench`); `bwr serve --recipe 27b --port 1919` or `bwr serve --recipe models/recipes/30b.json` (explicit `CLI` wins; `--receipt` is a deprecated alias). Q4_K_M remains the 30B recipe: Q8_0 fits at 8192 (30.25 GiB) but measured 34% slower decode on this Mac (llama-bench `tg128` 61.2→45.45; `bwr generate` 58.5→41.0 tok/s).
 
+## Downloading models
+
+The Mac app's Downloads screen, the web UI and `POST /admin/api/hf/download` (`/ms/` for ModelScope)
+fetch into the serving model directory, and the model is listed when the download finishes. A repo
+id is enough for either format bwr serves:
+
+| Repo holds | Example | What is fetched |
+|---|---|---|
+| MLX weights | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | the repo, into its own directory, without other formats' files |
+| GGUF files | `Qwen/Qwen2.5-0.5B-Instruct-GGUF` | one file into the model directory: `Q4_K_M` if there is one, else `Q4_K_S`, `Q5_K_M`, `Q4_0`, `Q6_K`, `Q8_0` |
+| GGUF, a chosen quantization | `Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q8_0` | the file whose name contains what follows the colon (a full file name works too) |
+
+Refused before anything is written, with the reason in the task's error: a repo with neither
+format, a GGUF split into parts (bwr loads single files), and an MLX model of a type the installed
+mlx-lm cannot run (Whisper, image models, and Qwen4 until mlx-lm releases its layers: see
+[Qwen4](#qwen4)). Search lists MLX and GGUF repos; `GET /admin/api/hf/model-info` reports `format`,
+`download_files` and `unavailable`.
+
 ## Host adaptation & tuning
 
 Recipes are tuned on a 64 GB M1 Max. `bwr serve` / `generate` / `tune` probe the host
