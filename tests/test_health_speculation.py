@@ -3,9 +3,9 @@ internals. Pure shape tests on stub engines."""
 
 from __future__ import annotations
 
-from bwr.engine.spec_gate import SpecThroughputGate
-from bwr.server.app import speculation_summary
-from bwr.tune import render
+from bigrabbit.engine.spec_gate import SpecThroughputGate
+from bigrabbit.server.app import speculation_summary
+from bigrabbit.tune import render
 
 
 class _Counters:

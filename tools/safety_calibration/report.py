@@ -12,10 +12,10 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from bwr.safety import SafetyRequest
-from bwr.safety.config import Plan
-from bwr.safety.monitor import Monitor, _Record
-from bwr.safety.roles import Roles
+from bigrabbit.safety import SafetyRequest
+from bigrabbit.safety.config import Plan
+from bigrabbit.safety.monitor import Monitor, _Record
+from bigrabbit.safety.roles import Roles
 from mlx_lm.utils import load_tokenizer
 from score import GUARD, NAMES, load
 

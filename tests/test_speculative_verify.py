@@ -1,6 +1,6 @@
 """Speculative verify path (SPEC-speculative-ngram.md, T3).
 
-Needs BWR_TEST_MODEL like the other engine tests; skips without it (the
+Needs BR_TEST_MODEL like the other engine tests; skips without it (the
 ``needs_model`` mark -- the stubbed context-boundary test at the end runs
 without weights).
 
@@ -15,17 +15,17 @@ from __future__ import annotations
 
 import os
 
-import bwr
+import bigrabbit
 import pytest
-from bwr.engine import EngineConfig, MetalEngine, RequestParams
-from bwr.engine.batching import RequestState
-from bwr.engine.config import StopSequenceFilter
+from bigrabbit.engine import EngineConfig, MetalEngine, RequestParams
+from bigrabbit.engine.batching import RequestState
+from bigrabbit.engine.config import StopSequenceFilter
 
-MODEL_PATH = os.environ.get("BWR_TEST_MODEL")
+MODEL_PATH = os.environ.get("BR_TEST_MODEL")
 
 needs_model = pytest.mark.skipif(
     not MODEL_PATH or not os.path.exists(MODEL_PATH),
-    reason="set BWR_TEST_MODEL to a .gguf path to run speculation tests",
+    reason="set BR_TEST_MODEL to a .gguf path to run speculation tests",
 )
 
 # Periodic at the token level (single digits tokenise singly): the table seeded
@@ -40,11 +40,11 @@ def greedy(max_tokens: int = N_TOKENS) -> RequestParams:
 
 
 @pytest.fixture(scope="module")
-def model() -> bwr.Model:
-    return bwr.Model(MODEL_PATH, bwr.ModelParams())
+def model() -> bigrabbit.Model:
+    return bigrabbit.Model(MODEL_PATH, bigrabbit.ModelParams())
 
 
-def run(model: bwr.Model, speculative: bool) -> MetalEngine:
+def run(model: bigrabbit.Model, speculative: bool) -> MetalEngine:
     config = EngineConfig(n_ctx=512, n_seq_max=1, speculative=speculative)
     engine = MetalEngine(model, config)
     engine.add_request(PROMPT, greedy())
@@ -53,7 +53,7 @@ def run(model: bwr.Model, speculative: bool) -> MetalEngine:
 
 
 @needs_model
-def test_spec_on_off_byte_identical(model: bwr.Model) -> None:
+def test_spec_on_off_byte_identical(model: bigrabbit.Model) -> None:
     """The invariant: speculation must be byte-identical to the plain path."""
     plain = run(model, False)
     spec = run(model, True)
@@ -64,7 +64,7 @@ def test_spec_on_off_byte_identical(model: bwr.Model) -> None:
 
 
 @needs_model
-def test_speculative_never_uses_more_decodes(model: bwr.Model) -> None:
+def test_speculative_never_uses_more_decodes(model: bigrabbit.Model) -> None:
     """Every verify step accepts >= 1 new token (a mismatch still yields the
     sampled token), so speculation cannot need more decodes for the same
     tokens. ``spec_drafted > 0`` proves drafts actually packed -- without it
@@ -78,7 +78,7 @@ def test_speculative_never_uses_more_decodes(model: bwr.Model) -> None:
 
 
 @needs_model
-def test_nongreedy_request_ignores_speculation(model: bwr.Model) -> None:
+def test_nongreedy_request_ignores_speculation(model: bigrabbit.Model) -> None:
     """temp > 0 takes the plain path even with the flag on: no drafts packed,
     request still completes normally."""
     config = EngineConfig(n_ctx=512, n_seq_max=1, speculative=True)
@@ -94,7 +94,7 @@ def test_nongreedy_request_ignores_speculation(model: bwr.Model) -> None:
 
 
 @needs_model
-def test_speculation_defaults_off(model: bwr.Model) -> None:
+def test_speculation_defaults_off(model: bigrabbit.Model) -> None:
     """A default engine never drafts and reports no acceptance rate."""
     assert EngineConfig().speculative is False
     assert EngineConfig().spec_max_drafts == 4
@@ -106,7 +106,7 @@ def test_speculation_defaults_off(model: bwr.Model) -> None:
 
 
 @needs_model
-def test_negative_spec_max_drafts_rejected(model: bwr.Model) -> None:
+def test_negative_spec_max_drafts_rejected(model: bigrabbit.Model) -> None:
     """Fail fast at construction, before allocating a context."""
     with pytest.raises(ValueError, match="spec_max_drafts"):
         MetalEngine(model, EngineConfig(spec_max_drafts=-1))
@@ -137,7 +137,7 @@ class _WrongTable:
 
 @needs_model
 def test_all_wrong_drafts_still_identical(
-    model: bwr.Model, monkeypatch: pytest.MonkeyPatch
+    model: bigrabbit.Model, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Maximum adversity: drafts packed every step, zero accepted. Output must
     still equal the plain run, decode-for-decode (each step accepts exactly the
@@ -155,7 +155,7 @@ def test_all_wrong_drafts_still_identical(
         for i, tok in enumerate(hist)
     }
 
-    from bwr.engine import metal_engine as engine_module
+    from bigrabbit.engine import metal_engine as engine_module
 
     monkeypatch.setattr(
         engine_module, "NgramTable", lambda *args, **kwargs: _WrongTable(wrong)
@@ -177,7 +177,7 @@ def test_all_wrong_drafts_still_identical(
 
 @needs_model
 def test_speculative_engine_on_attention_needs_no_snapshots(
-    model: bwr.Model,
+    model: bigrabbit.Model,
 ) -> None:
     """The attention test model passes the capability gate either way, and its
     readback is 0: llama.cpp clamps n_rs_seq on architectures without
@@ -191,7 +191,7 @@ def test_speculative_engine_on_attention_needs_no_snapshots(
 
 
 @needs_model
-def test_spec_matches_plain_at_context_boundary(model: bwr.Model) -> None:
+def test_spec_matches_plain_at_context_boundary(model: bigrabbit.Model) -> None:
     """Run the counting prompt into the per-sequence context limit on both
     paths (n_ctx pads to 256; max_tokens never fires). The speculative run
     must retire with the same tokens and the same reason -- not one token
@@ -269,7 +269,7 @@ def test_verify_checks_each_token_at_its_own_position() -> None:
     fill cells 8, 9, 10 and the plain path (which checks each sampled token
     against the position it will be packed at) emits all three, retiring on
     the third with "context". The verify path must emit exactly the same."""
-    from bwr.engine.metal_engine import _VerifyEntry
+    from bigrabbit.engine.metal_engine import _VerifyEntry
 
     base, d0, d1 = 7, 11, 12
     bonus = 13
@@ -351,7 +351,7 @@ class _FakeDraft:
 
 def _step_engine(ctx: _StepCtx, draft: _FakeDraft) -> MetalEngine:
     """`_stub_engine` plus the attributes the real `step` reads."""
-    from bwr.engine.batching import FCFSPolicy
+    from bigrabbit.engine.batching import FCFSPolicy
 
     eng = _stub_engine(ctx)
     eng.draft = draft

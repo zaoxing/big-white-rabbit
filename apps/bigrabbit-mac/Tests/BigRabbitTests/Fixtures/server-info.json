@@ -1,0 +1,18 @@
+{
+    "name": "BigRabbit",
+    "version": "1.0.0",
+    "uptime_s": 412.8,
+    "model_count": 2,
+    "loaded": [
+        "Qwen3.8-27B-Uncensored-MLX-4bit"
+    ],
+    "backend": "br",
+    "host": "127.0.0.1",
+    "port": 8964,
+    "aliases": [
+        "localhost",
+        "127.0.0.1",
+        "mac.local",
+        "192.0.2.10"
+    ]
+}

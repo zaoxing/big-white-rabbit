@@ -1,4 +1,7 @@
-# Big White Rabbit
+# BigRabbit for Mac
+
+The Apple Silicon sibling of [BigRabbit](https://github.com/ProjectDMX/BigRabbit), which serves on
+CUDA. Formerly Big White Rabbit: see [Renamed from Big White Rabbit](#renamed-from-big-white-rabbit).
 
 The whole motivation is to explore the optimizations of model serving engine for Apple Silicon.
 
@@ -44,7 +47,7 @@ Apple's [MLX](https://github.com/ml-explore/mlx) framework, with the original
 - Apple Silicon Mac, macOS 14+ (developed on M1 Max / 64 GB)
 - Python 3.11+ — **not** the macOS system `python3` (a stub): `brew install python@3.11`, or python.org
 - Xcode command-line tools: `xcode-select --install` (compiler for the metal-path extension build, which runs on every install)
-- ~20 GB free disk per 27B-class model; 24 GB+ free RAM to serve one at `n_ctx 8192` (smaller Macs: `bwr host` / `--no-adapt` in [Host adaptation](#host-adaptation--tuning) auto-clamps `n_ctx` to fit)
+- ~20 GB free disk per 27B-class model; 24 GB+ free RAM to serve one at `n_ctx 8192` (smaller Macs: `br host` / `--no-adapt` in [Host adaptation](#host-adaptation--tuning) auto-clamps `n_ctx` to fit)
 
 ## Quick start
 
@@ -68,10 +71,10 @@ curl -L -o models/Qwen3-30B-A3B-Q4_K_M.gguf \
   https://huggingface.co/Qwen/Qwen3-30B-A3B-GGUF/resolve/main/Qwen3-30B-A3B-Q4_K_M.gguf
 
 # 4. Serve (default port 1919) — ready-to-use recipe
-bwr serve --recipe qwen4   # Qwen4-35B-A3B MoE on MLX 4-bit: 65 tok/s, 4 concurrent 96-98 tok/s, 33 GB, n_ctx 32768, prefix-cache + batching on (see Qwen4 below for the weights and mlx-lm)
+br serve --recipe qwen4   # Qwen4-35B-A3B MoE on MLX 4-bit: 65 tok/s, 4 concurrent 96-98 tok/s, 33 GB, n_ctx 32768, prefix-cache + batching on (see Qwen4 below for the weights and mlx-lm)
 # or explicit:
-bwr serve -m models/Qwen3.8-27B-Uncensored-MLX-4bit/4-bit --engine mlx --ctx-size 8192 --mlx-prefix-cache --mlx-batch
-bwr serve -m models/Qwen3-30B-A3B-Q4_K_M.gguf --engine metal --ctx-size 8192 --n-seq-max 2 --kv-unified --prefix-cache --speculative
+br serve -m models/Qwen3.8-27B-Uncensored-MLX-4bit/4-bit --engine mlx --ctx-size 8192 --mlx-prefix-cache --mlx-batch
+br serve -m models/Qwen3-30B-A3B-Q4_K_M.gguf --engine metal --ctx-size 8192 --n-seq-max 2 --kv-unified --prefix-cache --speculative
 
 # 5. Check it answers
 curl http://127.0.0.1:1919/health
@@ -79,9 +82,9 @@ curl http://127.0.0.1:1919/v1/chat/completions \
   -H 'Content-Type: application/json' -d \
   '{"model":"local","messages":[{"role":"user","content":"hi"}],"max_tokens":64}'
 ```
-bwr info     -m /path/to/model.gguf
-bwr host     -m /path/to/model.gguf -c 8192   # Mac/chip/GPU/RAM probe + ctx fit (also see --no-adapt below)
-bwr tune -m models/Qwen3-30B-A3B-Q4_K_M.gguf --depths off,2,4   # per-machine n-gram depth tuning (report-only, Metal+MLX)
+br info     -m /path/to/model.gguf
+br host     -m /path/to/model.gguf -c 8192   # Mac/chip/GPU/RAM probe + ctx fit (also see --no-adapt below)
+br tune -m models/Qwen3-30B-A3B-Q4_K_M.gguf --depths off,2,4   # per-machine n-gram depth tuning (report-only, Metal+MLX)
 ```
 
 Point either an OpenAI or an Anthropic client at it — one server, one loaded model,
@@ -109,7 +112,7 @@ print(a.messages.create(
 | `POST /v1/completions` | OpenAI raw-prompt completions (streaming) |
 | `POST /v1/messages/count_tokens` | Anthropic |
 | `GET /v1/models`, `GET /health` | — |
-| `GET /v1/stats` | live counters, latency percentiles, memory; read by `bwr monitor` |
+| `GET /v1/stats` | live counters, latency percentiles, memory; read by `br monitor` |
 | `/v1/safety/*` | reviews of tool calls and replies, with a plan loaded ([SAFETY.md](SAFETY.md)) |
 
 Both surfaces share one prompt format and one tool-call parser: the client's choice of
@@ -122,9 +125,9 @@ API never reaches the model, which sees only the format its chat template was tr
 but `none` means "think"; there is no budget.
 
 ```bash
-bwr monitor                  # live throughput, latency, memory
-bwr launch codex             # or claude, opencode: run a coding agent against this server
-bwr launch claude --dry-run  # show the command; the agent's own config is never written
+br monitor                  # live throughput, latency, memory
+br launch codex             # or claude, opencode: run a coding agent against this server
+br launch claude --dry-run  # show the command; the agent's own config is never written
 ```
 
 On `--engine metal`, `--n-seq-max` is how many requests decode concurrently. With the
@@ -136,15 +139,15 @@ per-sequence `n_ctx_seq`. Pass `--kv-unified` to share one buffer instead. The M
 
 | Recipe | Model | Engine | `n_ctx` | `tok/s` | Notes |
 |---|---|---|---|---|---|
-| `bwr serve --recipe qwen4` | `Qwen4-35B-A3B-4bit-text` MoE 40L, 256 experts | `mlx` | `32768` `n_seq_max=4` | `65` | `4bit 29G`, `33 GB` in memory; `mlx_prefix_cache` on (`3.4k`-tok repeat `7.3s→0.03s`); `mlx_batch` on (4 concurrent `96–98 tok/s`); needs mlx-lm main, see [Qwen4](#qwen4) |
+| `br serve --recipe qwen4` | `Qwen4-35B-A3B-4bit-text` MoE 40L, 256 experts | `mlx` | `32768` `n_seq_max=4` | `65` | `4bit 29G`, `33 GB` in memory; `mlx_prefix_cache` on (`3.4k`-tok repeat `7.3s→0.03s`); `mlx_batch` on (4 concurrent `96–98 tok/s`); needs mlx-lm main, see [Qwen4](#qwen4) |
 
-The recipe is `models/recipes/qwen4.json` (JSON `EngineConfig` + `model` + `bench`); `bwr serve --recipe qwen4 --port 1919`, or `bwr serve --recipe path/to/your.json` for one of your own (explicit `CLI` wins; `--receipt` is a deprecated alias). The 27B and 30B recipes were retired with it; those models still run with explicit flags, as above. For the 30B GGUF, Q4_K_M is the one to use: Q8_0 fits at 8192 (30.25 GiB) but measured 34% slower decode on this Mac (llama-bench `tg128` 61.2→45.45; `bwr generate` 58.5→41.0 tok/s).
+The recipe is `models/recipes/qwen4.json` (JSON `EngineConfig` + `model` + `bench`); `br serve --recipe qwen4 --port 1919`, or `br serve --recipe path/to/your.json` for one of your own (explicit `CLI` wins; `--receipt` is a deprecated alias). The 27B and 30B recipes were retired with it; those models still run with explicit flags, as above. For the 30B GGUF, Q4_K_M is the one to use: Q8_0 fits at 8192 (30.25 GiB) but measured 34% slower decode on this Mac (llama-bench `tg128` 61.2→45.45; `br generate` 58.5→41.0 tok/s).
 
 ## Downloading models
 
 The Mac app's Downloads screen, the web UI and `POST /admin/api/hf/download` (`/ms/` for ModelScope)
 fetch into the serving model directory, and the model is listed when the download finishes. A repo
-id is enough for either format bwr serves:
+id is enough for either format br serves:
 
 | Repo holds | Example | What is fetched |
 |---|---|---|
@@ -153,21 +156,21 @@ id is enough for either format bwr serves:
 | GGUF, a chosen quantization | `Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q8_0` | the file whose name contains what follows the colon (a full file name works too) |
 
 Refused before anything is written, with the reason in the task's error: a repo with neither
-format, a GGUF split into parts (bwr loads single files), and an MLX model of a type the installed
+format, a GGUF split into parts (br loads single files), and an MLX model of a type the installed
 mlx-lm cannot run (Whisper, image models, and Qwen4 until mlx-lm releases its layers: see
 [Qwen4](#qwen4)). Search lists MLX and GGUF repos; `GET /admin/api/hf/model-info` reports `format`,
 `download_files` and `unavailable`.
 
 ## Host adaptation & tuning
 
-The recipe is tuned on a 64 GB M1 Max. `bwr serve` / `generate` / `tune` probe the host
+The recipe is tuned on a 64 GB M1 Max. `br serve` / `generate` / `tune` probe the host
 (`hw.model`, `machdep.cpu.brand_string`, `hw.ncpu`, `hw.memsize`, GPU cores from
 `system_profiler`) and clamp `--ctx-size` down `8192→4096→2048→1024→512` until
 `weights + 4 GiB OS reserve + KV` fit. Use the probe directly:
 
 ```bash
-bwr host                          # caps only (chip, CPUs, GPU cores, RAM)
-bwr host -m models/Qwen3-30B-A3B-Q4_K_M.gguf -c 8192   # fit verdict for a model
+br host                          # caps only (chip, CPUs, GPU cores, RAM)
+br host -m models/Qwen3-30B-A3B-Q4_K_M.gguf -c 8192   # fit verdict for a model
 ```
 
 Explicit `--ctx-size` still wins but fails fast with an actionable error when it
@@ -176,12 +179,12 @@ cannot fit (weights >75% of RAM also refuse). Add `--no-adapt` to any of
 Bias is conservative: under-clamping wastes context, over-clamping OOMs — worst
 case you lose a ladder rung, not the process.
 
-`bwr tune` is a per-machine, report-only tuner for `speculative` n-gram depth
+`br tune` is a per-machine, report-only tuner for `speculative` n-gram depth
 (depths `off,2,4`; 5% noise band): one engine per candidate, median of `--reps`.
 
 ```bash
-bwr tune -m models/Qwen3-30B-A3B-Q4_K_M.gguf --engine metal --depths off,2,4 --reps 3 --max-tokens 128
-bwr tune --engine mlx -m models/Qwen3.8-27B-Uncensored-MLX-4bit/4-bit --depths off,2,4
+br tune -m models/Qwen3-30B-A3B-Q4_K_M.gguf --engine metal --depths off,2,4 --reps 3 --max-tokens 128
+br tune --engine mlx -m models/Qwen3.8-27B-Uncensored-MLX-4bit/4-bit --depths off,2,4
 # verdict: keep baseline | --speculative --spec-max-drafts N (+% vs AR)
 ```
 
@@ -190,12 +193,12 @@ bwr tune --engine mlx -m models/Qwen3.8-27B-Uncensored-MLX-4bit/4-bit --depths o
 | Flag / knob | What | Notes |
 |---|---|---|
 | `--engine mlx` (default) / `metal` | Inference backend | Metal keeps the llama.cpp path below |
-| `EngineConfig(speculative=True)` | N-gram speculative decoding | Both backends, greedy only; ~1.5x on repetitive text, parity on prose; use `bwr tune` to pick depth per machine |
+| `EngineConfig(speculative=True)` | N-gram speculative decoding | Both backends, greedy only; ~1.5x on repetitive text, parity on prose; use `br tune` to pick depth per machine |
 | `--draft-model GGUF` | Draft-model speculation (metal) | Attention targets only; refused on hybrids |
 | `--prefix-cache` | Pin repeated prompt prefixes, skip re-prefill (metal) | Attention only; ~20x TTFT win measured |
 | `mlx_kv_bits=8` / `EngineConfig(mlx_kv_bits=8)` | Quantized KV cache (MLX qwen35) | 2x KV headroom for long context; default `f16` (None). Costs **~4% decode** (alternating A/B, 15.82→15.13) — a headroom trade, not a speed win |
 | `ModelParams(expert_weights="cpu")` | MoE expert weights on CPU (metal) | Residency knob only — no prefetch policy yet |
-| `bwr host` / `--no-adapt` | Host RAM fit for `n_ctx` | Auto-clamp down ladder as above; explicit wins, `--no-adapt` disables |
+| `br host` / `--no-adapt` | Host RAM fit for `n_ctx` | Auto-clamp down ladder as above; explicit wins, `--no-adapt` disables |
 | `--kv-type f16\|q8_0\|q4_0` | Metal KV cache tensor type (llama.cpp `type_k`/`type_v`) | A context-length lever, not a speed one: q8_0 halves and q4_0 quarters KV bytes per token, so the same RAM holds a longer context. Measured on the 30B MoE GGUF (2026-10-10, speculation off): decode `−7%` (q4_0) to `−10%` (q8_0) against f16, concurrent aggregate within noise. Needs flash attention (refused otherwise). The MLX backend's equivalent is `--mlx-kv-bits` |
 | `--mlx-prefix-cache` | MLX prompt cache: exact repeats and extensions | A repeat prompt skips prefill: 2308-tok repeat measured **28.1s → 70ms** TTFT. A prompt that **extends** a cached one prefills only the new part, and a finished request stores its prompt + answer, so the next turn of a chat pays only for the new message (2026-10-10). A prompt that only **shares its beginning** with a cached one reuses that part too: plain-attention models cut the copy back, and hybrid models, whose recurrent state cannot be cut, keep a separate snapshot at the end of the system prompt. **No decode cost** since the loop was pipelined (was ~8%); needs prompts over `prefix_cache_min_tokens` (256). Sampled repeats draw their own first token from the stored logits |
 | `--model-dir DIR` | Multi-model pool: lazy load + LRU eviction | Instead of `-m`; nothing loads until a request names a model. See below |
@@ -213,7 +216,7 @@ ones to stay inside a memory budget, so startup is instant no matter how many
 27Bs are on disk:
 
 ```bash
-bwr serve --model-dir models --port 1919
+br serve --model-dir models --port 1919
 curl localhost:1919/v1/models                 # everything discovered
 curl localhost:1919/health                    # what is resident right now
 ```
@@ -226,13 +229,13 @@ the single-model server's behaviour.
 The budget is a **policy guardrail sized from file bytes, not a prediction of
 RAM** — MLX mmaps weights, so three 27Bs "resident" measured 2.2 GB RSS here.
 What it really prevents is page-cache thrash when alternating large models
-(~25% throughput drift, measured). Details in `python/bwr/engine/pool.py`.
+(~25% throughput drift, measured). Details in `python/bigrabbit/engine/pool.py`.
 
 A web UI (chat + dashboard) is served at `/admin`, and a macOS menubar app
-lives in `apps/bwr-mac`. Both are derived from
+lives in `apps/bigrabbit-mac`. Both are derived from
 [oMLX](https://github.com/jundot/omlx) under Apache-2.0 — see
-`python/bwr/server/webui/__init__.py` and `apps/bwr-mac/PROVENANCE.md` for
-what was changed, and `vendor/` for the licence. Features with no bwr
+`python/bigrabbit/server/webui/__init__.py` and `apps/bigrabbit-mac/PROVENANCE.md` for
+what was changed, and `vendor/` for the licence. Features with no br
 equivalent (accuracy suites, oQ quantization, Hugging Face upload) report
 `supported: false` rather than pretending.
 
@@ -250,12 +253,12 @@ different `n_ctx`. While a run is in progress the pool is in maintenance:
 requests that would load a model get a 503 rather than being served on an
 engine sized for a probe. The measured value is the total context (what
 `--ctx-size` sets); it is persisted per model in
-`<model-dir>/.bwr-context.json` only once a run completes and applies, so a
+`<model-dir>/.bigrabbit-context.json` only once a run completes and applies, so a
 window that took minutes to measure survives a restart and an interrupted
 run leaves nothing behind. Delete the file to go back to the shared
 `--ctx-size`.
 Measured here: SmolLM2-360M reaches its full native 8192 in 9.2 s, 2905 tok/s
-prefill. Details in `python/bwr/server/ctxbench.py`.
+prefill. Details in `python/bigrabbit/server/ctxbench.py`.
 
 ## Qwen4
 
@@ -267,13 +270,13 @@ checkout, install it yourself:
 ```bash
 pip install 'mlx-lm @ git+https://github.com/ml-explore/mlx-lm@bd0c171d51c5791b9640688ae23b915cf3fdf4b5'
 hf download mlx-community/Qwen4-35B-A3B-4bit-text --local-dir models/Qwen4-35B-A3B-4bit-text   # 29 GiB
-bwr serve --engine mlx -m models/Qwen4-35B-A3B-4bit-text --mlx-prefix-cache -c 32768
+br serve --engine mlx -m models/Qwen4-35B-A3B-4bit-text --mlx-prefix-cache -c 32768
 ```
 
-Through `bwr serve` on an M1 Max with 64 GB, next to oMLX 0.8.5 on the same weights (two alternating
+Through `br serve` on an M1 Max with 64 GB, next to oMLX 0.8.5 on the same weights (two alternating
 runs each):
 
-| | bwr | oMLX |
+| | br | oMLX |
 |---|---|---|
 | Decode, one request | 67-71 tok/s | 69 tok/s |
 | Four requests at once, prompts included | 97-99 tok/s | 102 tok/s |
@@ -313,6 +316,28 @@ Short steps run on Metal kernels adapted from oMLX (`speed_up` in `engine/mlx_qw
 round differently from mlx-lm, so a long answer can diverge from its wording where two tokens are
 nearly tied; loss over 499 tokens of text was the same (2.012 against 2.011). The same goes for
 batched against unbatched answers.
+
+## Renamed from Big White Rabbit
+
+| | Before | Now |
+|---|---|---|
+| Name | Big White Rabbit | BigRabbit for Mac (the app is BigRabbit) |
+| Command | `bwr serve` | `br serve` |
+| Python package | `import bwr`, `pip install big-white-rabbit` | `import bigrabbit`, `pip install bigrabbit` |
+| Environment variables | `BWR_BASE_PATH`, `BWR_PORT`, ... | `BR_BASE_PATH`, `BR_PORT`, ... |
+| Data folder | `~/.bwr`, `~/.big-white-rabbit` | `~/.bigrabbit` |
+| App bundle id | `app.bwr` | `app.bigrabbit` |
+
+The command and package names are the ones [BigRabbit](https://github.com/ProjectDMX/BigRabbit)
+uses on CUDA, so install one of the two per environment.
+
+Nothing saved is moved or deleted. The app keeps using `~/.bwr` while its `settings.json` is there
+and `~/.bigrabbit` has none, per-model profiles and context sizes saved under the old file names are
+still read, and the app's preferences are copied once from the old bundle id. Not carried over: the
+old environment variable names, anything an earlier version added to your shell profile, and
+Safety reports and KV snapshots under `~/.big-white-rabbit`. After pulling, reinstall
+(`pip install -e ".[serve]"`): the old `bwr` command and package do not remain. The GitHub
+repository keeps its name.
 
 ## License
 

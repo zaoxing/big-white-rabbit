@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import asyncio
 
-import bwr.engine.pool as pool_module
+import bigrabbit.engine.pool as pool_module
 import pytest
-from bwr.engine.config import EngineConfig
-from bwr.engine.pool import (
+from bigrabbit.engine.config import EngineConfig
+from bigrabbit.engine.pool import (
     ModelPool,
     ModelPoolBusy,
     ModelPoolError,
@@ -107,7 +107,7 @@ def pool_factory(tmp_path, monkeypatch):
         # sizes come from host.model_bytes on real files; override for the test
         for mid, gib in models.items():
             p._entries[mid].size_bytes = int(gib * GIB)
-        monkeypatch.setattr("bwr.engine.pool.AsyncEngine", _StubAsync)
+        monkeypatch.setattr("bigrabbit.engine.pool.AsyncEngine", _StubAsync)
         return p
 
     return make
@@ -389,7 +389,7 @@ def _ctx_pool(tmp_path, monkeypatch, models=("a",)):
         seen.append(config.n_ctx)
         return _StubRaw(entry)
 
-    monkeypatch.setattr("bwr.engine.pool.AsyncEngine", _StubAsync)
+    monkeypatch.setattr("bigrabbit.engine.pool.AsyncEngine", _StubAsync)
     p = ModelPool(
         tmp_path, EngineConfig(n_ctx=4096),
         budget_bytes=64 * GIB, engine_factory=fake_build,
@@ -442,11 +442,11 @@ def test_reload_with_an_explicit_config_ignores_the_override_and_writes_nothing(
         seen.append(config.n_ctx)
         return _StubRaw(entry)
 
-    monkeypatch.setattr("bwr.engine.pool.AsyncEngine", _StubAsync)
+    monkeypatch.setattr("bigrabbit.engine.pool.AsyncEngine", _StubAsync)
     p = ModelPool(tmp_path, EngineConfig(n_ctx=4096), budget_bytes=64 * GIB,
                   engine_factory=fake_build)
     p.set_ctx_override("a", 8192)
-    before = (tmp_path / ".bwr-context.json").read_text()
+    before = (tmp_path / ".bigrabbit-context.json").read_text()
 
     async def go():
         mid, eng = await p.reload("a", config=EngineConfig(n_ctx=1234, n_seq_max=1))
@@ -458,14 +458,14 @@ def test_reload_with_an_explicit_config_ignores_the_override_and_writes_nothing(
     asyncio.run(go())
     assert seen == [1234, 8192]
     assert p.ctx_override("a") == 8192
-    assert (tmp_path / ".bwr-context.json").read_text() == before
+    assert (tmp_path / ".bigrabbit-context.json").read_text() == before
 
 
 def test_unload_all_drops_every_resident_model(tmp_path, monkeypatch):
     for name in ("a", "b"):
         (tmp_path / name).mkdir()
         (tmp_path / name / "config.json").write_text("{}")
-    monkeypatch.setattr("bwr.engine.pool.AsyncEngine", _StubAsync)
+    monkeypatch.setattr("bigrabbit.engine.pool.AsyncEngine", _StubAsync)
     p = ModelPool(tmp_path, EngineConfig(), budget_bytes=64 * GIB,
                   engine_factory=lambda e, c: _StubRaw(e))
 
@@ -485,7 +485,7 @@ def test_acquire_is_refused_during_maintenance_and_reload_is_not(tmp_path, monke
     itself keeps working through the ungated path."""
     (tmp_path / "a").mkdir()
     (tmp_path / "a" / "config.json").write_text("{}")
-    monkeypatch.setattr("bwr.engine.pool.AsyncEngine", _StubAsync)
+    monkeypatch.setattr("bigrabbit.engine.pool.AsyncEngine", _StubAsync)
     p = ModelPool(tmp_path, EngineConfig(), budget_bytes=64 * GIB,
                   engine_factory=lambda e, c: _StubRaw(e))
 
@@ -542,7 +542,7 @@ def test_native_ctx_is_read_once_per_model_and_unknowns_are_re_asked(
     class _Raw(_StubRaw):
         model = _Model()
 
-    monkeypatch.setattr("bwr.engine.pool.AsyncEngine", _StubAsync)
+    monkeypatch.setattr("bigrabbit.engine.pool.AsyncEngine", _StubAsync)
     p._factory = lambda e, c: _Raw(e)
     asyncio.run(p.acquire("g"))
     # ...and known -- then remembered -- once it has been loaded.
@@ -581,7 +581,7 @@ def test_reload_leaves_nothing_loaded_when_the_new_load_fails(tmp_path, monkeypa
             raise RuntimeError("cannot allocate KV")
         return _StubRaw(entry)
 
-    monkeypatch.setattr("bwr.engine.pool.AsyncEngine", _StubAsync)
+    monkeypatch.setattr("bigrabbit.engine.pool.AsyncEngine", _StubAsync)
     p = ModelPool(tmp_path, EngineConfig(n_ctx=4096), budget_bytes=64 * GIB,
                   engine_factory=fake_build)
     asyncio.run(p.acquire("a"))
@@ -620,7 +620,7 @@ def test_a_corrupt_override_file_is_ignored_rather_than_fatal(tmp_path, monkeypa
     cost of ignoring it is one model at the default window."""
     (tmp_path / "a").mkdir()
     (tmp_path / "a" / "config.json").write_text("{}")
-    (tmp_path / ".bwr-context.json").write_text("{not json")
+    (tmp_path / ".bigrabbit-context.json").write_text("{not json")
     p, seen = _ctx_pool(tmp_path, monkeypatch)
     assert p.ctx_override("a") is None
     asyncio.run(p.acquire("a"))
@@ -637,7 +637,7 @@ def test_a_nonsense_override_value_is_dropped_not_loaded_with(
 
     (tmp_path / "a").mkdir()
     (tmp_path / "a" / "config.json").write_text("{}")
-    (tmp_path / ".bwr-context.json").write_text(json.dumps({"n_ctx": {"a": bad}}))
+    (tmp_path / ".bigrabbit-context.json").write_text(json.dumps({"n_ctx": {"a": bad}}))
     p, _ = _ctx_pool(tmp_path, monkeypatch)
     assert p.ctx_override("a") is None
 

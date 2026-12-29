@@ -1,6 +1,6 @@
 """MLX exact-prefix cache: repeat prompt skips prefill with identical tokens.
 
-Skips unless mlx is installed AND BWR_MLX_MODEL names an MLX directory
+Skips unless mlx is installed AND BR_MLX_MODEL names an MLX directory
 (same gate as test_mlx_engine.py).
 """
 
@@ -11,11 +11,11 @@ import time
 
 import pytest
 
-MODEL_PATH = os.environ.get("BWR_MLX_MODEL")
+MODEL_PATH = os.environ.get("BR_MLX_MODEL")
 
 try:
     import mlx.core  # noqa: F401
-    from bwr.engine import EngineConfig, MLXEngine, RequestParams
+    from bigrabbit.engine import EngineConfig, MLXEngine, RequestParams
 
     _MLX_OK = True
 except ImportError:
@@ -23,7 +23,7 @@ except ImportError:
 
 pytestmark = pytest.mark.skipif(
     not _MLX_OK or not MODEL_PATH or not os.path.isdir(MODEL_PATH or ""),
-    reason="need mlx installed and BWR_MLX_MODEL to run MLX prefix-cache tests",
+    reason="need mlx installed and BR_MLX_MODEL to run MLX prefix-cache tests",
 )
 
 PROMPT = "The quick brown fox jumps over the lazy dog. " * 40  # ~360 tokens
@@ -95,7 +95,7 @@ def test_a_sampled_hit_does_not_replay_the_greedy_first_token() -> None:
     replays the argmax; a sampled repeat draws from the logits. Before this,
     every temp>0 repeat of a cached prompt opened with the greedy token."""
     import mlx.core as mx
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     prompt = "Count: " + " ".join(str(i % 10) for i in range(300))
     eng = MLXEngine(MODEL_PATH, EngineConfig(
@@ -129,7 +129,7 @@ def test_a_sampled_hit_does_not_replay_the_greedy_first_token() -> None:
 
 
 def _cold_tokens(prompt: str, n: int) -> list[int]:
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     eng = MLXEngine(MODEL_PATH, EngineConfig(n_ctx=4096))
     try:
@@ -143,7 +143,7 @@ def _cold_tokens(prompt: str, n: int) -> list[int]:
 def test_a_prompt_that_extends_a_stored_one_prefills_only_the_new_part() -> None:
     """Partial hit: the stored cache covers a prefix of the new prompt, so
     only the remainder is prefilled. Output must match a cold prefill."""
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     base = "Count: " + " ".join(str(i % 10) for i in range(300))
     longer = base + " Now continue the count:"
@@ -175,7 +175,7 @@ def test_the_next_chat_turn_extends_the_finished_conversation() -> None:
     """A finished request stores its cache under prompt + answer. A prompt
     that continues that exact sequence (the next turn) is a partial hit
     covering the whole previous conversation."""
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     base = "Count: " + " ".join(str(i % 10) for i in range(300))
     eng = MLXEngine(MODEL_PATH, EngineConfig(
@@ -204,7 +204,7 @@ def test_a_speculating_request_stores_its_cache_under_the_tokens_it_holds() -> N
     keyed by prompt + answer. Keyed short, an extension of the
     conversation partial-hits a cache holding more than the key says and
     decodes against positions the prompt never had."""
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     base = "Count: " + " ".join(str(i % 10) for i in range(300))
     eng = MLXEngine(MODEL_PATH, EngineConfig(
@@ -231,7 +231,7 @@ def test_a_one_token_repeat_of_a_cached_prompt_finishes_on_the_hit() -> None:
     1: `_feed` retires the request inside `_prefix_hit`, and the lookahead
     that follows must notice (next_token is None by then) rather than queue
     a forward for a finished request."""
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     eng = MLXEngine(MODEL_PATH, EngineConfig(
         n_ctx=4096, mlx_prefix_cache=True, prefix_cache_min_tokens=16,

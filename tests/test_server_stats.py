@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bwr.server.stats import ServerStats
+from bigrabbit.server.stats import ServerStats
 
 
 def test_snapshot_has_every_key_statsdto_requires():
@@ -72,7 +72,7 @@ def test_usage_breaks_totals_down_per_model():
 
 
 def test_usage_reports_no_time_series_rather_than_inventing_one():
-    """bwr keeps no per-day history. An empty heatmap beside correct totals
+    """br keeps no per-day history. An empty heatmap beside correct totals
     is honest; synthesised buckets would not be."""
     s = ServerStats()
     s.record(prompt_tokens=1, completion_tokens=1, model="a")

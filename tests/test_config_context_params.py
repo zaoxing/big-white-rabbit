@@ -9,7 +9,7 @@ the one that went missing. `ContextParams()` needs no weights.
 from __future__ import annotations
 
 import pytest
-from bwr.engine.config import EngineConfig
+from bigrabbit.engine.config import EngineConfig
 
 # Every ContextParams attribute to_context_params sets, with a value that
 # differs from the EngineConfig default so a dropped assignment shows.

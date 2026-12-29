@@ -22,8 +22,8 @@ import time
 import types
 
 import pytest
-from bwr.engine.config import EngineConfig
-from bwr.engine.metal_engine import StepOutput
+from bigrabbit.engine.config import EngineConfig
+from bigrabbit.engine.metal_engine import StepOutput
 
 GIB = 1024**3
 N_TOKENS = 20
@@ -104,7 +104,7 @@ class _FakeRaw:
 def pool_app(tmp_path):
     """A pool app whose budget fits ONE of two equally sized models."""
     pytest.importorskip("httpx")
-    from bwr.server.app import build_app
+    from bigrabbit.server.app import build_app
 
     for name in ("a", "b"):
         (tmp_path / name).mkdir()
@@ -259,7 +259,7 @@ def test_in_flight_is_released_when_submit_503s(pool_app, monkeypatch, path, bod
     the only thing that can release it. Without that release the 503 leaves
     `in_flight` at 1 for a request that never ran, and the next unload of
     the model -- eviction, admin, context benchmark -- waits forever."""
-    from bwr.engine.async_engine import AsyncEngine
+    from bigrabbit.engine.async_engine import AsyncEngine
 
     async def boom(self, prompt, params):
         raise RuntimeError("no free seq")
@@ -371,8 +371,8 @@ def test_a_profile_cap_fills_only_a_request_that_sent_neither_spelling():
     legacy field before applying the profile, so an explicit
     `max_completion_tokens: 400` lost to a profile's 50 -- the one spelling
     `resolved_max_tokens` says wins lost to a default."""
-    from bwr.server.app import DEFAULT_MAX_TOKENS, _request_params
-    from bwr.server.schemas import ChatCompletionRequest
+    from bigrabbit.server.app import DEFAULT_MAX_TOKENS, _request_params
+    from bigrabbit.server.schemas import ChatCompletionRequest
 
     def req(**kw):
         return ChatCompletionRequest(
@@ -415,7 +415,7 @@ def test_anthropic_messages_works_in_pool_mode(pool_app):
 
 
 def test_prefix_tokens_reads_the_metal_counter_too():
-    from bwr.server.app import _prefix_tokens
+    from bigrabbit.server.app import _prefix_tokens
 
     mlx_like = types.SimpleNamespace(prefix_hit_tokens=7)
     metal_like = types.SimpleNamespace(prefix_cache_hits=1, prefix_cache_tokens_saved=11)
@@ -558,7 +558,7 @@ def test_a_profile_seed_of_minus_one_is_served_not_500(pool_app, captured_params
     """`seed: -1` is the "random seed" idiom the request schema normalises;
     stored in a profile it used to reach `SamplerParams.seed` verbatim and
     blow up in pybind as a 500 on both surfaces."""
-    from bwr.server.schemas import LLAMA_DEFAULT_SEED
+    from bigrabbit.server.schemas import LLAMA_DEFAULT_SEED
 
     pool_app.state.profiles.create_profile(
         "a", "rnd", settings={"seed": -1, "max_tokens": "50", "temperature": "0.7"},
@@ -586,8 +586,8 @@ def test_a_bad_stored_profile_value_is_a_400_not_a_500(pool_app, tmp_path):
     as a ValueError/TypeError 500 from inside the builder or the engine."""
     import json as _json
 
-    from bwr.server.app import _request_params
-    from bwr.server.schemas import ChatCompletionRequest
+    from bigrabbit.server.app import _request_params
+    from bigrabbit.server.schemas import ChatCompletionRequest
     from fastapi import HTTPException
 
     req = ChatCompletionRequest(messages=[{"role": "user", "content": "hi"}])
@@ -598,7 +598,7 @@ def test_a_bad_stored_profile_value_is_a_400_not_a_500(pool_app, tmp_path):
         assert info.value.status_code == 400
         assert next(iter(bad)) in str(info.value.detail)
 
-    path = tmp_path / ".bwr" / "profiles.json"
+    path = tmp_path / ".bigrabbit" / "profiles.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(_json.dumps({"models": {"a": {
         "bad": {"settings": {"max_tokens": "abc"}, "expose_as_model": True},

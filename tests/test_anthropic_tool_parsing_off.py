@@ -27,14 +27,14 @@ from __future__ import annotations
 import json
 import os
 
-import bwr
+import bigrabbit
 import pytest
 
-MODEL_PATH = os.environ.get("BWR_TEST_MODEL")
+MODEL_PATH = os.environ.get("BR_TEST_MODEL")
 
 pytestmark = pytest.mark.skipif(
     not MODEL_PATH or not os.path.exists(MODEL_PATH),
-    reason="set BWR_TEST_MODEL to a .gguf path to run these",
+    reason="set BR_TEST_MODEL to a .gguf path to run these",
 )
 
 WEATHER_TOOL = {
@@ -60,7 +60,7 @@ def _canned_stream(text: str, *, chunk: int = 7):
     Pieces deliberately do not respect the tag boundaries, so the parser is exercised the
     way real token pieces exercise it (`<tool`, `_call`, `>`).
     """
-    from bwr.engine.metal_engine import StepOutput
+    from bigrabbit.engine.metal_engine import StepOutput
 
     pieces = [text[i : i + chunk] for i in range(0, len(text), chunk)] or [""]
 
@@ -73,8 +73,8 @@ def _canned_stream(text: str, *, chunk: int = 7):
 
 
 @pytest.fixture(scope="module")
-def model() -> bwr.Model:
-    m = bwr.Model(MODEL_PATH, bwr.ModelParams())
+def model() -> bigrabbit.Model:
+    m = bigrabbit.Model(MODEL_PATH, bigrabbit.ModelParams())
     yield m
     # Release the weights before interpreter exit or ggml's Metal device destructor
     # aborts the process (exit 134). See docs/llamacpp-notes.md.
@@ -82,12 +82,12 @@ def model() -> bwr.Model:
 
 
 @pytest.fixture(scope="module")
-def served(model: bwr.Model):
+def served(model: bigrabbit.Model):
     tc = pytest.importorskip("fastapi.testclient")
-    from bwr.server.app import build_app
+    from bigrabbit.server.app import build_app
 
     app = build_app(
-        model, bwr.EngineConfig(n_ctx=4096, n_batch=512, n_ubatch=512, n_seq_max=2, engine="metal")
+        model, bigrabbit.EngineConfig(n_ctx=4096, n_batch=512, n_ubatch=512, n_seq_max=2, engine="metal")
     )
     with tc.TestClient(app) as c:
         yield app, c
@@ -143,7 +143,7 @@ def _streamed_text(datas: list[dict]) -> str:
 
 def test_parser_off_state_has_exactly_one_meaning() -> None:
     """`known_names=None` is "off", and off means pass-through -- not "accept anything"."""
-    from bwr.server.tools import ToolCallStreamParser, parse_tool_calls
+    from bigrabbit.server.tools import ToolCallStreamParser, parse_tool_calls
 
     off = parse_tool_calls(CALL_TEXT, None)
     assert off.tool_calls == [], "parsing is off, so nothing may be extracted"
@@ -165,7 +165,7 @@ def test_parser_off_state_has_exactly_one_meaning() -> None:
 
 
 def test_route_derives_the_off_state_for_both_no_tools_and_choice_none() -> None:
-    from bwr.server.anthropic_api import _openai_tool_choice, _parsing_names
+    from bigrabbit.server.anthropic_api import _openai_tool_choice, _parsing_names
 
     tools = [
         {

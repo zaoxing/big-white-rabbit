@@ -11,14 +11,14 @@ from __future__ import annotations
 import json
 import os
 
-import bwr
+import bigrabbit
 import pytest
 
-MODEL_PATH = os.environ.get("BWR_TEST_MODEL")
+MODEL_PATH = os.environ.get("BR_TEST_MODEL")
 
 pytestmark = pytest.mark.skipif(
     not MODEL_PATH or not os.path.exists(MODEL_PATH),
-    reason="set BWR_TEST_MODEL to a .gguf path to run these",
+    reason="set BR_TEST_MODEL to a .gguf path to run these",
 )
 
 WEATHER_TOOL = {
@@ -33,8 +33,8 @@ WEATHER_TOOL = {
 
 
 @pytest.fixture(scope="module")
-def model() -> bwr.Model:
-    m = bwr.Model(MODEL_PATH, bwr.ModelParams())
+def model() -> bigrabbit.Model:
+    m = bigrabbit.Model(MODEL_PATH, bigrabbit.ModelParams())
     yield m
     # Release the weights before interpreter exit or ggml's Metal device destructor
     # aborts the process (exit 134). See docs/llamacpp-notes.md.
@@ -42,12 +42,12 @@ def model() -> bwr.Model:
 
 
 @pytest.fixture(scope="module")
-def client(model: bwr.Model):
+def client(model: bigrabbit.Model):
     tc = pytest.importorskip("fastapi.testclient")
-    from bwr.server.app import build_app
+    from bigrabbit.server.app import build_app
 
     app = build_app(
-        model, bwr.EngineConfig(n_ctx=4096, n_batch=512, n_ubatch=512, n_seq_max=2, engine="metal")
+        model, bigrabbit.EngineConfig(n_ctx=4096, n_batch=512, n_ubatch=512, n_seq_max=2, engine="metal")
     )
     with tc.TestClient(app) as c:
         yield c
@@ -57,16 +57,16 @@ def client(model: bwr.Model):
 # --- prompt equivalence with the OpenAI surface -------------------------------------
 
 
-def test_prompt_matches_openai_surface_for_equivalent_request(model: bwr.Model) -> None:
+def test_prompt_matches_openai_surface_for_equivalent_request(model: bigrabbit.Model) -> None:
     """The whole point of translating at the edges: an Anthropic request and the
     equivalent OpenAI request must render the IDENTICAL prompt. If these diverge, one of
     the two surfaces is feeding the model text it was not trained on."""
-    from bwr.server import anthropic_api as AA
-    from bwr.server.anthropic_schemas import MessagesRequest
-    from bwr.server.app import _message_pairs as oai_pairs
-    from bwr.server.app import render_pairs
-    from bwr.server.schemas import ChatCompletionRequest
-    from bwr.server.tools import inject_tools
+    from bigrabbit.server import anthropic_api as AA
+    from bigrabbit.server.anthropic_schemas import MessagesRequest
+    from bigrabbit.server.app import _message_pairs as oai_pairs
+    from bigrabbit.server.app import render_pairs
+    from bigrabbit.server.schemas import ChatCompletionRequest
+    from bigrabbit.server.tools import inject_tools
 
     anth = MessagesRequest(
         model="m",
@@ -104,10 +104,10 @@ def test_prompt_matches_openai_surface_for_equivalent_request(model: bwr.Model) 
     assert "<tools>" in a_prompt and "get_weather" in a_prompt
 
 
-def test_system_is_a_top_level_field_not_a_message(model: bwr.Model) -> None:
+def test_system_is_a_top_level_field_not_a_message(model: bigrabbit.Model) -> None:
     """Anthropic puts `system` outside `messages`; it must still land in the system turn."""
-    from bwr.server import anthropic_api as AA
-    from bwr.server.anthropic_schemas import MessagesRequest
+    from bigrabbit.server import anthropic_api as AA
+    from bigrabbit.server.anthropic_schemas import MessagesRequest
 
     req = MessagesRequest(
         model="m", max_tokens=8, system="SENTINEL_SYS",
@@ -125,10 +125,10 @@ def test_system_is_a_top_level_field_not_a_message(model: bwr.Model) -> None:
     assert AA._message_pairs(req2)[0] == ("system", "SENTINEL_SYS")
 
 
-def test_tool_use_and_tool_result_blocks_round_trip(model: bwr.Model) -> None:
+def test_tool_use_and_tool_result_blocks_round_trip(model: bigrabbit.Model) -> None:
     """A replayed tool exchange must reach the prompt in the model's own syntax."""
-    from bwr.server import anthropic_api as AA
-    from bwr.server.anthropic_schemas import MessagesRequest
+    from bigrabbit.server import anthropic_api as AA
+    from bigrabbit.server.anthropic_schemas import MessagesRequest
 
     req = MessagesRequest(
         model="m", max_tokens=8,
@@ -155,9 +155,9 @@ def test_tool_use_and_tool_result_blocks_round_trip(model: bwr.Model) -> None:
     assert "<tool_response>" in pairs[2][1] and "18C" in pairs[2][1]
 
 
-def test_consecutive_tool_results_collapse_into_one_turn(model: bwr.Model) -> None:
-    from bwr.server import anthropic_api as AA
-    from bwr.server.anthropic_schemas import MessagesRequest
+def test_consecutive_tool_results_collapse_into_one_turn(model: bigrabbit.Model) -> None:
+    from bigrabbit.server import anthropic_api as AA
+    from bigrabbit.server.anthropic_schemas import MessagesRequest
 
     req = MessagesRequest(
         model="m", max_tokens=8,
@@ -175,10 +175,10 @@ def test_consecutive_tool_results_collapse_into_one_turn(model: bwr.Model) -> No
     assert tool_turns[0].count("<tool_response>") == 2
 
 
-def test_tool_choice_translation(model: bwr.Model) -> None:
+def test_tool_choice_translation(model: bigrabbit.Model) -> None:
     """Anthropic's `any`/`tool` map onto the OpenAI spellings inject_tools understands."""
-    from bwr.server.anthropic_api import _openai_tool_choice
-    from bwr.server.tools import resolve_tool_choice
+    from bigrabbit.server.anthropic_api import _openai_tool_choice
+    from bigrabbit.server.tools import resolve_tool_choice
 
     assert resolve_tool_choice(_openai_tool_choice(None)) == ("auto", None)
     assert resolve_tool_choice(_openai_tool_choice({"type": "auto"})) == ("auto", None)

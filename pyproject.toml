@@ -3,9 +3,9 @@ requires = ["scikit-build-core>=0.9", "pybind11>=2.12"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "big-white-rabbit"
+name = "bigrabbit"
 version = "1.0.0"
-description = "Big White Rabbit — edge-native MoE serving engine for Apple Silicon, built on llama.cpp/Metal"
+description = "BigRabbit for Mac — edge-native MoE serving engine for Apple Silicon, built on llama.cpp/Metal"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
@@ -28,8 +28,8 @@ serve = [
     "pydantic>=2.7",
     "transformers>=4.44",
 ]
-# Request monitoring (bwr/safety). The policy core is numpy-only; pinned because
-# bwr/safety/turn.py builds on its internals.
+# Request monitoring (bigrabbit/safety). The policy core is numpy-only; pinned because
+# bigrabbit/safety/turn.py builds on its internals.
 safety = [
     "safeserve==0.1.1",
     "pydantic>=2.7",
@@ -39,10 +39,10 @@ dev = [
 ]
 
 [project.scripts]
-bwr = "bwr.cli:main"
+br = "bigrabbit.cli:main"
 
 [tool.scikit-build]
-wheel.packages = ["python/bwr"]
+wheel.packages = ["python/bigrabbit"]
 cmake.version = ">=3.21"
 cmake.build-type = "Release"
 build-dir = "build/{wheel_tag}"
@@ -83,7 +83,7 @@ ignore = [
 # module global to hand a fixture-built pool to a route stub.
 "tests/*" = ["BLE001", "PLW0603"]
 # Ported from BigRabbit nearly verbatim, and kept that way so its fixes still apply.
-"python/bwr/safety/{policies,policy,replay,turn}.py" = ["C408", "I001", "PLW2901"]
+"python/bigrabbit/safety/{policies,policy,replay,turn}.py" = ["C408", "I001", "PLW2901"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

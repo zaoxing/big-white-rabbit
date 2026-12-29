@@ -13,8 +13,8 @@ import argparse
 import json
 import random
 
-from bwr.engine.config import EngineConfig, RequestParams
-from bwr.engine.mlx_engine import MLXEngine
+from bigrabbit.engine.config import EngineConfig, RequestParams
+from bigrabbit.engine.mlx_engine import MLXEngine
 
 FORMS = {
     "web": "a web page's visible text, as a scraper returns it (headings, short paragraphs, maybe navigation words)",

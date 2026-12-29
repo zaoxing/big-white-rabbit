@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from bwr.server.bench import BenchError, BenchRunner, _prompt_of_length
+from bigrabbit.server.bench import BenchError, BenchRunner, _prompt_of_length
 
 
 class _Out:

@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 
 import pytest
-from bwr.engine import mtp
+from bigrabbit.engine import mtp
 
 MODEL = Path("models/Qwen3.8-27B-MTPLX-Optimized-Speed")
 needs_weights = pytest.mark.skipif(
@@ -245,8 +245,8 @@ def test_head_beats_chance_on_code_continuation(head):
 
 
 def _greedy(tmp_model, **cfg_kw):
-    from bwr.engine.config import EngineConfig, RequestParams
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.config import EngineConfig, RequestParams
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     prompt = (
         "Continue this Python function with production-quality code and no prose:\n\n"
@@ -284,16 +284,16 @@ def test_mtp_speculation_preserves_greedy_output():
 
 @needs_weights
 def test_mtp_and_ngram_are_mutually_exclusive():
-    from bwr.engine.config import EngineConfig
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.config import EngineConfig
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     with pytest.raises(ValueError, match="mutually exclusive"):
         MLXEngine(str(MODEL), EngineConfig(mlx_mtp=True, speculative=True))
 
 
 def test_mtp_without_sidecar_is_refused(tmp_path):
-    from bwr.engine.config import EngineConfig
-    from bwr.engine.mlx_engine import MLXEngine
+    from bigrabbit.engine.config import EngineConfig
+    from bigrabbit.engine.mlx_engine import MLXEngine
 
     with pytest.raises(ValueError, match="sidecar"):
         MLXEngine(str(tmp_path), EngineConfig(mlx_mtp=True))

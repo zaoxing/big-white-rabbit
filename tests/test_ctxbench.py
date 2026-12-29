@@ -21,8 +21,8 @@ import json
 from dataclasses import dataclass
 
 import pytest
-from bwr.engine.pool import ModelPoolBusy, ModelPoolError
-from bwr.server.ctxbench import (
+from bigrabbit.engine.pool import ModelPoolBusy, ModelPoolError
+from bigrabbit.server.ctxbench import (
     APPLY_GRANULARITY,
     FLOOR_TOKENS,
     TARGETS,

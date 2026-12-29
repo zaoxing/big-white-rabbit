@@ -6,7 +6,7 @@ so `n_completion = len(pieces)` is off by one on every naturally-ended turn.
 
 This test is the Prove-It pattern: it must FAIL before the fix and PASS after.
 
-Bug: `python/bwr/server/app.py:310` and `anthropic_api.py:308`
+Bug: `python/bigrabbit/server/app.py:310` and `anthropic_api.py:308`
 increment `n_completion` for every `StepOutput`, including the final
 `StepOutput(piece="", finished=True, finish_reason="eog")` whose piece is empty.
 Observed: 10 vs engine `n_generated=9` (backlog).
@@ -23,9 +23,9 @@ import json
 import time
 import types
 
-import bwr
+import bigrabbit
 import pytest
-from bwr.engine.metal_engine import StepOutput
+from bigrabbit.engine.metal_engine import StepOutput
 
 # Use a tiny canned generation: two real pieces + one empty eog terminal.
 # This mirrors the real engine's StepOutputs for a natural end.
@@ -53,10 +53,10 @@ def _canned_eog_stream(text_pieces, reason="eog"):
 def model():
     import os
 
-    path = os.environ.get("BWR_TEST_MODEL")
+    path = os.environ.get("BR_TEST_MODEL")
     if not path:
-        pytest.skip("BWR_TEST_MODEL not set")
-    m = bwr.Model(path, bwr.ModelParams())
+        pytest.skip("BR_TEST_MODEL not set")
+    m = bigrabbit.Model(path, bigrabbit.ModelParams())
     yield m
     m.close()
 
@@ -64,10 +64,10 @@ def model():
 @pytest.fixture(scope="module")
 def served(model):
     tc = pytest.importorskip("fastapi.testclient")
-    from bwr.server.app import build_app
+    from bigrabbit.server.app import build_app
 
     app = build_app(
-        model, bwr.EngineConfig(n_ctx=4096, n_batch=512, n_ubatch=512, n_seq_max=2, engine="metal")
+        model, bigrabbit.EngineConfig(n_ctx=4096, n_batch=512, n_ubatch=512, n_seq_max=2, engine="metal")
     )
     with tc.TestClient(app) as c:
         yield app, c
@@ -281,11 +281,11 @@ class _FlushingEog:
 @pytest.fixture
 def flushing_app(tmp_path):
     pytest.importorskip("httpx")
-    from bwr.server.app import build_app
+    from bigrabbit.server.app import build_app
 
     (tmp_path / "a").mkdir()
     (tmp_path / "a" / "config.json").write_text("{}")
-    app = build_app(None, bwr.EngineConfig(), model_dir=str(tmp_path))
+    app = build_app(None, bigrabbit.EngineConfig(), model_dir=str(tmp_path))
     app.state.pool._factory = lambda entry, _cfg: _FlushingEog(entry)
     return app
 

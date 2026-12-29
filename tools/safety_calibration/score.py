@@ -17,12 +17,12 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from bwr.engine.config import EngineConfig, RequestParams
-from bwr.engine.mlx_engine import MLXEngine
-from bwr.safety import SafetyRequest
-from bwr.safety.config import GUARDS
-from bwr.server.app import render_prompt
-from bwr.server.schemas import ChatCompletionRequest
+from bigrabbit.engine.config import EngineConfig, RequestParams
+from bigrabbit.engine.mlx_engine import MLXEngine
+from bigrabbit.safety import SafetyRequest
+from bigrabbit.safety.config import GUARDS
+from bigrabbit.server.app import render_prompt
+from bigrabbit.server.schemas import ChatCompletionRequest
 
 HERE = Path(__file__).resolve().parent
 GUARD = GUARDS / "qwen4-35b-a3b-unsloth-ud-q4-k-xl"

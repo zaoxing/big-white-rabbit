@@ -6,8 +6,8 @@ import pathlib
 from collections import deque
 
 import pytest
-from bwr.server.reasoning import split_reasoning, wants_reasoning
-from bwr.server.responses_api import ResponsesRequest, to_chat_request
+from bigrabbit.server.reasoning import split_reasoning, wants_reasoning
+from bigrabbit.server.responses_api import ResponsesRequest, to_chat_request
 
 MODEL = pathlib.Path("models/Qwen3-0.6B-4bit")
 needs_model = pytest.mark.skipif(not (MODEL / "model.safetensors").exists(), reason="needs Qwen3-0.6B-4bit")
@@ -28,7 +28,7 @@ TOOL = {"name": "get_weather", "description": "Weather for a city",
     ("", "", ("", "")),
 ])
 def test_reasoning_split_does_not_depend_on_chunking(text, prompt, want):
-    from bwr.server.reasoning import ReasoningSplitter
+    from bigrabbit.server.reasoning import ReasoningSplitter
 
     assert split_reasoning(text, True, prompt) == want
     for size in (1, 2, 3, 5):
@@ -69,8 +69,8 @@ def test_codex_shaped_input_becomes_one_turn_per_speaker():
 
 def test_system_turns_inside_messages_join_the_system_prompt():
     """Claude Code 2.1 sends them; refusing cost it a retry on every request."""
-    from bwr.server import anthropic_schemas as A
-    from bwr.server.anthropic_api import _message_pairs, _native_messages
+    from bigrabbit.server import anthropic_schemas as A
+    from bigrabbit.server.anthropic_api import _message_pairs, _native_messages
 
     req = A.MessagesRequest(max_tokens=1, system="One.", messages=[
         {"role": "user", "content": "Hi"}, {"role": "system", "content": [{"type": "text", "text": "Two."}]},
@@ -89,8 +89,8 @@ def test_system_turns_inside_messages_join_the_system_prompt():
 def client():
     if not (MODEL / "model.safetensors").exists():
         pytest.skip("needs Qwen3-0.6B-4bit")
-    from bwr.engine.config import EngineConfig
-    from bwr.server.app import build_app
+    from bigrabbit.engine.config import EngineConfig
+    from bigrabbit.server.app import build_app
     from fastapi.testclient import TestClient
 
     app = build_app(None, EngineConfig(engine="mlx", n_ctx=2048, mlx_prefix_cache=True, prefix_cache_min_tokens=16),
@@ -238,7 +238,7 @@ def test_stats_count_every_surface(client):
     assert 0 < now["latency"]["ttft_ms"]["p50"] <= now["latency"]["ttft_ms"]["p95"]
     assert now["memory"]["active_bytes"] > 0 and now["safety"] == "off"
 
-    from bwr.monitor import rates, render
+    from bigrabbit.monitor import rates, render
 
     rate = rates(before, now)
     assert rate["output_tps"] > 0
@@ -251,7 +251,7 @@ def test_stats_count_every_surface(client):
 
 @pytest.fixture
 def fake_server(monkeypatch):
-    from bwr import agents
+    from bigrabbit import agents
 
     def get(url):
         return {"data": [{"id": "my-model"}]} if url.endswith("/models") else {"model": {"ctx": 8192}}
@@ -280,7 +280,7 @@ def test_launch_refuses_an_unserved_model(fake_server, capsys):
 
 
 def test_monitor_reports_a_missing_server(capsys):
-    from bwr.monitor import run
+    from bigrabbit.monitor import run
 
     assert run("http://127.0.0.1:9", 0.01, once=True, out=io.StringIO()) == 1
     assert "no statistics" in capsys.readouterr().err

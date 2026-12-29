@@ -1,13 +1,13 @@
 ---
 name: Bug report
-about: Report a bug in Big White Rabbit
+about: Report a bug in BigRabbit for Mac
 ---
 
 ## Expected
 
 ## Actual
 
-## Reproduce (`BWR_TEST_MODEL=... pytest ...`)
+## Reproduce (`BR_TEST_MODEL=... pytest ...`)
 
 ## Impact
 

@@ -16,8 +16,8 @@ import pytest
 fastapi = pytest.importorskip("fastapi")
 pytest.importorskip("jinja2")
 
-from bwr.server.webui import STATIC_DIR, TEMPLATES_DIR  # noqa: E402
-from bwr.server.webui.routes import mount  # noqa: E402
+from bigrabbit.server.webui import STATIC_DIR, TEMPLATES_DIR  # noqa: E402
+from bigrabbit.server.webui.routes import mount  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -61,7 +61,7 @@ def client():
 def test_chat_page_renders(client):
     r = client.get("/admin/")
     assert r.status_code == 200
-    assert "Big White Rabbit" in r.text
+    assert "BigRabbit" in r.text
 
 
 def test_chat_alias_renders(client):
@@ -82,7 +82,7 @@ def test_stats_shape_matches_what_the_page_reads(client):
 
 
 def test_global_settings_disables_auth(client):
-    """bwr does not check an API key; the UI must not collect or send one."""
+    """br does not check an API key; the UI must not collect or send one."""
     assert client.get("/admin/api/global-settings").json()["auth_enabled"] is False
 
 
@@ -124,7 +124,7 @@ def test_served_page_carries_no_licensor_marks(client):
 
 def test_logo_is_ours_not_theirs():
     svg = (pathlib.Path(STATIC_DIR) / "favicon.svg").read_text()
-    assert "Big White Rabbit" in svg
+    assert "BigRabbit" in svg
 
 
 def test_i18n_carries_no_licensor_service_instructions():
@@ -211,8 +211,8 @@ class _PoolStub:
 
 @pytest.fixture
 def pool_client(tmp_path):
-    from bwr.server.profiles import ProfileStore
-    from bwr.server.stats import ServerStats
+    from bigrabbit.server.profiles import ProfileStore
+    from bigrabbit.server.stats import ServerStats
 
     app = FastAPI()
     pool = _PoolStub()
@@ -271,7 +271,7 @@ def test_single_model_server_refuses_load_clearly(client):
 
 
 def test_device_info_reports_the_real_host(client):
-    """bwr already probes the machine; the dashboard shows that, not a stub."""
+    """br already probes the machine; the dashboard shows that, not a stub."""
     body = client.get("/admin/api/device-info").json()
     assert "chip" in body and "memory_bytes" in body
     assert body["memory_bytes"] > 0
@@ -307,7 +307,7 @@ def test_unsupported_writes_are_501_not_a_fake_success(client):
     """Pretending a quantization job started is worse than saying it cannot.
 
     This used to POST /bench/start, which has a real handler now -- the
-    assertion has to point at a family bwr genuinely has no equivalent for.
+    assertion has to point at a family br genuinely has no equivalent for.
     """
     r = client.post("/admin/api/oq/start")
     assert r.status_code == 501
@@ -329,11 +329,11 @@ def test_real_endpoints_are_not_shadowed_by_the_fallback(client, path):
 
 
 def test_dashboard_preset_asset_is_vendored():
-    """dashboard.js fetches /admin/static/bwr_preset.json. The first vendoring
+    """dashboard.js fetches /admin/static/br_preset.json. The first vendoring
     pass copied js/css/img and the brand SVGs but missed this one, so the
     preset panel 404'd against a live server."""
-    preset = pathlib.Path(STATIC_DIR) / "bwr_preset.json"
-    assert preset.is_file(), "bwr_preset.json was not vendored"
+    preset = pathlib.Path(STATIC_DIR) / "br_preset.json"
+    assert preset.is_file(), "br_preset.json was not vendored"
     body = json.loads(preset.read_text())
     assert body, "preset file is empty"
     assert "omlx" not in preset.read_text().lower()
@@ -363,7 +363,7 @@ def test_stats_family_does_not_shadow_the_real_stats_endpoint(client):
 
 
 def test_audio_transcription_reports_unsupported(client):
-    """The chat page offers mic input; bwr serves text models only. It lives
+    """The chat page offers mic input; br serves text models only. It lives
     under /v1, outside the /admin fallback, so it needs its own handler."""
     r = client.post("/v1/audio/transcriptions")
     assert r.status_code == 501
@@ -371,7 +371,7 @@ def test_audio_transcription_reports_unsupported(client):
 
 
 def test_model_entries_carry_a_cluster_shape(client):
-    """The dashboard dereferences `m.cluster.live` unguarded. bwr is
+    """The dashboard dereferences `m.cluster.live` unguarded. br is
     single-node, so `live` must be present-and-null rather than absent --
     absent throws a TypeError in the template."""
     for m in client.get("/admin/api/models").json()["models"]:
@@ -420,14 +420,14 @@ def test_vendored_js_initialises_the_mtp_fields():
 
 
 def test_server_info_carries_every_key_the_macos_dto_requires(client):
-    """`apps/bwr-mac/Sources/Net/DTO/ServerInfoDTO.swift` declares host, port
+    """`apps/bigrabbit-mac/Sources/Net/DTO/ServerInfoDTO.swift` declares host, port
     and aliases as NON-optional, so Swift's synthesised init(from:) throws
     keyNotFound on a payload without them -- the whole response is discarded,
     not just the missing field.
 
-    bwr's server-info answered with name/version/uptime_s/model_count and none
-    of those three, so `BWRClient.getServerInfo()` could never succeed against
-    a real bwr server. It has no caller today, which is the only reason this
+    br's server-info answered with name/version/uptime_s/model_count and none
+    of those three, so `BRClient.getServerInfo()` could never succeed against
+    a real br server. It has no caller today, which is the only reason this
     was latent rather than a visible failure.
 
     If the Swift DTO gains a required field, this test is where the two
@@ -440,7 +440,7 @@ def test_server_info_carries_every_key_the_macos_dto_requires(client):
     assert isinstance(body["port"], int)
     assert isinstance(body["aliases"], list)
     assert all(isinstance(a, str) for a in body["aliases"])
-    # The bwr-specific keys the dashboard reads must survive the addition.
+    # The br-specific keys the dashboard reads must survive the addition.
     for key in ("name", "version", "uptime_s", "model_count", "backend"):
         assert key in body
 
@@ -467,7 +467,7 @@ def test_api_status_is_served_at_the_root(client):
 # Swift's Decodable fails the WHOLE value on one missing non-optional key, so
 # a response that is merely incomplete does not degrade a screen -- it blanks
 # it. The Swift side pins this against captured fixtures
-# (apps/bwr-mac/.../BWRBackendContractTests.swift); these assert the same
+# (apps/bigrabbit-mac/.../BRBackendContractTests.swift); these assert the same
 # contract from the Python side, where a handler is actually edited.
 
 
@@ -525,7 +525,7 @@ def test_usage_reports_available_and_totals(pool_client):
 def test_global_settings_patch_succeeds_instead_of_404(pool_client):
     """The Server screen sends this patch in the same do-block as its local
     port/base-path work. A throw here aborted changes the user had already
-    confirmed, so the endpoint has to answer even for keys bwr cannot act on.
+    confirmed, so the endpoint has to answer even for keys br cannot act on.
     """
     client, _ = pool_client
     r = client.post("/admin/api/global-settings", json={"auto_start_on_launch": True})
@@ -537,13 +537,13 @@ def test_global_settings_patch_succeeds_instead_of_404(pool_client):
 def test_global_settings_patch_applies_log_level(pool_client):
     import logging
     client, _ = pool_client
-    before = logging.getLogger("bwr").level
+    before = logging.getLogger("bigrabbit").level
     try:
         r = client.post("/admin/api/global-settings", json={"log_level": "warning"})
         assert r.json()["runtime_applied"] == ["log_level"]
-        assert logging.getLogger("bwr").level == logging.WARNING
+        assert logging.getLogger("bigrabbit").level == logging.WARNING
     finally:
-        logging.getLogger("bwr").setLevel(before)
+        logging.getLogger("bigrabbit").setLevel(before)
 
 
 def test_global_settings_patch_rejects_an_unknown_log_level(pool_client):
@@ -652,7 +652,7 @@ def test_a_profile_with_engine_fields_says_so(pool_client):
 
 
 def test_apply_reports_what_takes_effect_now_versus_on_reload(pool_client):
-    """bwr fixes engine settings at load, so "apply" cannot mutate a resident
+    """br fixes engine settings at load, so "apply" cannot mutate a resident
     engine. Saying which half needs a reload beats reporting a success that
     changed nothing."""
     client, _ = pool_client
@@ -688,7 +688,7 @@ def test_profile_surfaces_are_empty_not_broken_without_a_store(client):
 @pytest.fixture
 def download_client(tmp_path):
     """A client whose download manager never touches the network."""
-    from bwr.server.downloads import DownloadManager
+    from bigrabbit.server.downloads import DownloadManager
 
     class _Hub:
         def search(self, q, limit=30):
@@ -736,7 +736,7 @@ def test_a_retry_through_the_route_keeps_the_request_token(download_client, monk
         return k["local_dir"]
 
     monkeypatch.setattr("huggingface_hub.snapshot_download", snapshot)
-    monkeypatch.setattr("bwr.server.downloads.HFFetcher._repo_size", lambda self, r, t: 0)
+    monkeypatch.setattr("bigrabbit.server.downloads.HFFetcher._repo_size", lambda self, r, t: 0)
     r = client.post("/admin/api/hf/download",
                     json={"repo_id": "org/gated", "hf_token": "hf_SECRET"})
     tid = r.json()["task"]["task_id"]
@@ -835,7 +835,7 @@ def test_ms_surfaces_are_empty_not_broken_without_a_manager(client):
 def test_ms_routes_mirror_the_hf_surface(tmp_path):
     """Same task machinery, different fetcher -- the shapes must match, or
     the Downloads screen needs two code paths for one concept."""
-    from bwr.server.downloads import DownloadManager, MSFetcher
+    from bigrabbit.server.downloads import DownloadManager, MSFetcher
 
     app = FastAPI()
     mount(app, _StubEngine(), "a", _PoolStub(),
@@ -861,7 +861,7 @@ class _MSFetcherStub:
 
 @pytest.fixture
 def ms_retry_client(tmp_path):
-    from bwr.server.downloads import DownloadManager
+    from bigrabbit.server.downloads import DownloadManager
 
     fetcher = _MSFetcherStub()
     app = FastAPI()
@@ -962,7 +962,7 @@ def test_presets_refresh_rereads_the_bundled_file(client):
     assert isinstance(body["presets"], list) and body["presets"]
     assert {"name", "settings"} <= set(body["presets"][0])
     # Byte-for-byte what the static route serves: one source of truth.
-    assert body == client.get("/admin/static/bwr_preset.json").json()
+    assert body == client.get("/admin/static/br_preset.json").json()
 
 
 # -- throughput benchmark stream -----------------------------------------------
@@ -1047,7 +1047,7 @@ def test_bench_active_is_not_running_without_a_runner(client):
 def test_bench_stream_delivers_each_result_then_done_and_upload_skipped(bench_client):
     """`connectBenchSSE` dispatches on `type`; `done` alone parks the page in
     an "uploading" spinner, so a completed run must also say the upload was
-    skipped -- bwr has no service to upload to."""
+    skipped -- br has no service to upload to."""
     c, _ = bench_client
     with c.stream("GET", "/admin/api/bench/b1/stream") as r:
         assert r.status_code == 200
@@ -1108,7 +1108,7 @@ def test_bench_start_without_a_model_id_benchmarks_the_served_model(bench_client
 
 
 def test_bench_start_reports_a_runner_refusal_as_400(bench_client):
-    from bwr.server.bench import BenchError
+    from bigrabbit.server.bench import BenchError
 
     c, stub = bench_client
     stub.start_raises = BenchError("benchmark b0 is still running; cancel it first")
@@ -1189,7 +1189,7 @@ class _CtxBenchStub:
         }
 
     def start(self, model_id, target_tokens):
-        from bwr.server.ctxbench import TARGETS, ContextBenchError
+        from bigrabbit.server.ctxbench import TARGETS, ContextBenchError
 
         if target_tokens not in TARGETS:
             raise ContextBenchError("bad target")
@@ -1399,7 +1399,7 @@ def test_bad_profile_sampling_settings_are_400_not_stored(pool_client, settings)
 
 
 def test_a_profile_seed_of_minus_one_is_normalised_like_a_request(pool_client):
-    from bwr.server.schemas import LLAMA_DEFAULT_SEED
+    from bigrabbit.server.schemas import LLAMA_DEFAULT_SEED
 
     client, _ = pool_client
     r = client.post("/admin/api/models/a/profiles",

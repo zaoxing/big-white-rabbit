@@ -24,7 +24,7 @@ def rootdir(monkeypatch):
 
 def _serve_kwargs(monkeypatch, argv):
     """Run _cmd_serve with serve() mocked; return (rc, kwargs)."""
-    from bwr.server import launch
+    from bigrabbit.server import launch
 
     captured = {}
 
@@ -34,7 +34,7 @@ def _serve_kwargs(monkeypatch, argv):
         return 0
 
     monkeypatch.setattr(launch, "serve", mock_serve)
-    from bwr.cli import _cmd_serve
+    from bigrabbit.cli import _cmd_serve
 
     rc = _cmd_serve(argv)
     return rc, captured
@@ -131,7 +131,7 @@ def test_unknown_recipe_key_rejected(monkeypatch, rootdir, tmp_path):
 
 
 def test_missing_model_without_recipe_fails(monkeypatch, rootdir):
-    from bwr.cli import _cmd_serve
+    from bigrabbit.cli import _cmd_serve
 
     assert _cmd_serve([]) == 2
 
@@ -192,7 +192,7 @@ def test_serve_accepts_every_kwarg_the_cli_passes(monkeypatch, rootdir, tmp_path
     """
     import inspect
 
-    from bwr.server import launch
+    from bigrabbit.server import launch
 
     real_params = set(inspect.signature(launch.serve).parameters)
     _rc, kw = _serve_kwargs(
@@ -208,7 +208,7 @@ def test_serve_accepts_every_kwarg_the_cli_passes(monkeypatch, rootdir, tmp_path
 
 
 def _serve_help() -> str:
-    """`bwr serve --help` as the user sees it, whitespace-normalised.
+    """`br serve --help` as the user sees it, whitespace-normalised.
 
     Taken from the rendered output rather than the parser object because
     each subcommand builds its ArgumentParser inside its own function --
@@ -219,7 +219,7 @@ def _serve_help() -> str:
     import contextlib
     import io
 
-    from bwr.cli import _cmd_serve
+    from bigrabbit.cli import _cmd_serve
 
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf), contextlib.suppress(SystemExit):
@@ -254,7 +254,7 @@ def test_recipe_help_names_no_retired_recipe():
 
 
 def test_serve_accepts_every_flag_the_macos_app_passes(monkeypatch, rootdir, tmp_path):
-    """The menubar app spawns `bwr serve` with a fixed argv (ServerProcess
+    """The menubar app spawns `br serve` with a fixed argv (ServerProcess
     .makeArguments). A flag it passes that argparse rejects exits 2 and the
     app can never start a server -- that is exactly how --base-path shipped
     broken. Parse the app's argv here so the two cannot drift apart.
@@ -262,37 +262,37 @@ def test_serve_accepts_every_flag_the_macos_app_passes(monkeypatch, rootdir, tmp
     argv = ["--model-dir", str(tmp_path), "--host", "127.0.0.1",
             "--port", "1919", "--preload", "first"]
     rc, kw = _serve_kwargs(monkeypatch, argv)
-    assert rc == 0, f"bwr serve rejected the app's argv: {argv}"
+    assert rc == 0, f"br serve rejected the app's argv: {argv}"
     assert kw["preload"] == "first"
     assert kw["model_dir"] == str(tmp_path)
 
 
-# -- bwr's own log output -----------------------------------------------------
+# -- br's own log output -----------------------------------------------------
 
 
-def test_bwr_loggers_reach_a_handler_under_serve():
-    """bwr's INFO records must actually be emitted.
+def test_br_loggers_reach_a_handler_under_serve():
+    """br's INFO records must actually be emitted.
 
     uvicorn configures only its own logger namespace and leaves the root
-    logger without a handler, so `logging.lastResort` dropped everything bwr
+    logger without a handler, so `logging.lastResort` dropped everything br
     logged below WARNING. The packaged app's server.log therefore never said
     whether `--preload` warmed a model -- the one place a user would look.
     """
     import logging
 
-    from bwr.server.launch import _configure_bwr_logging
+    from bigrabbit.server.launch import _configure_br_logging
 
-    bwr_logger = logging.getLogger("bwr")
-    saved = (list(bwr_logger.handlers), bwr_logger.level, bwr_logger.propagate)
+    br_logger = logging.getLogger("bigrabbit")
+    saved = (list(br_logger.handlers), br_logger.level, br_logger.propagate)
     try:
-        bwr_logger.handlers.clear()
-        _configure_bwr_logging("info")
-        assert bwr_logger.handlers, "bwr records would go to lastResort"
-        assert bwr_logger.isEnabledFor(logging.INFO)
-        # Scoped to bwr: turning our own logging on must not also switch on
+        br_logger.handlers.clear()
+        _configure_br_logging("info")
+        assert br_logger.handlers, "br records would go to lastResort"
+        assert br_logger.isEnabledFor(logging.INFO)
+        # Scoped to br: turning our own logging on must not also switch on
         # INFO chatter from transformers / httpx / mlx.
-        assert not logging.getLogger().handlers or bwr_logger.propagate is False
+        assert not logging.getLogger().handlers or br_logger.propagate is False
     finally:
-        bwr_logger.handlers[:] = saved[0]
-        bwr_logger.setLevel(saved[1])
-        bwr_logger.propagate = saved[2]
+        br_logger.handlers[:] = saved[0]
+        br_logger.setLevel(saved[1])
+        br_logger.propagate = saved[2]
