@@ -189,7 +189,7 @@ final class BRClient: ObservableObject {
         try await put(AdminAPI.profileTemplate(name), body: body)
     }
 
-    /// Force-refresh the preset bundle from bwr.ai (via the server proxy
+    /// Force-refresh the preset bundle from a remote service (via the server proxy
     /// at `/api/presets/refresh`). Callers cache the result on disk; the
     /// `PresetBundleStore` is the single in-app consumer.
     func refreshPresetBundle() async throws -> PresetBundleDTO {

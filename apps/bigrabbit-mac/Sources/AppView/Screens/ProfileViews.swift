@@ -62,7 +62,7 @@ struct ProfileGroup: View {
     /// Optional refresh affordance — when non-nil, a small refresh icon
     /// renders in the header instead of (or alongside) the save button.
     /// Used by the preset chip strip to pull the latest bundle from
-    /// bwr.ai via `POST /api/presets/refresh`.
+    /// a remote service via `POST /api/presets/refresh`.
     var onRefresh: (() -> Void)? = nil
     /// Spinner state for the refresh icon. Disables the button while a
     /// refresh is in flight so a fast user can't queue duplicates.
@@ -111,7 +111,7 @@ struct ProfileGroup: View {
                 }
                 .buttonStyle(.br(.plain, size: .small))
                 .help(String(localized: "profile.group.refresh.help",
-                             defaultValue: "Refresh presets from bwr.ai",
+                             defaultValue: "Refresh presets",
                              comment: "Tooltip on the refresh button in the preset chip group header"))
                 .disabled(isRefreshing)
             }

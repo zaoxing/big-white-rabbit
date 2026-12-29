@@ -48,14 +48,6 @@
                                 <h2 class="text-xs font-bold uppercase tracking-widest text-neutral-400 mb-2">{{ t('bench.section_label') }}</h2>
                                 <h3 class="text-2xl font-bold tracking-tight text-neutral-900">{{ t('bench.heading') }}</h3>
                             </div>
-                            <a x-show="benchDeviceInfo?.owner_hash"
-                               x-cloak
-                               :href="'https://bwr.ai/my/' + benchDeviceInfo?.owner_hash"
-                               target="_blank"
-                               class="flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-neutral-600 bg-neutral-100 rounded-lg hover:bg-neutral-200 hover:text-neutral-900 transition-all">
-                                <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
-                                My Submissions
-                            </a>
                         </div>
                         <p class="text-sm text-neutral-500 mt-2">{{ t('bench.description') }}</p>
                     </div>
@@ -465,13 +457,6 @@
                             <div x-show="benchUploadDone" x-cloak class="pt-3 flex items-center justify-between">
                                 <span class="text-xs text-neutral-500"
                                       x-text="(benchUploadDone?.success || 0) + '/' + (benchUploadDone?.total || 0) + ' uploaded'"></span>
-                                <a x-show="benchUploadDone?.owner_hash"
-                                   :href="'https://bwr.ai/my/' + benchUploadDone?.owner_hash"
-                                   target="_blank"
-                                   class="flex items-center gap-1.5 text-sm font-medium text-neutral-600 hover:text-neutral-900 transition-colors">
-                                    Manage on bwr.ai
-                                    <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
-                                </a>
                             </div>
                         </div>
                     </div>

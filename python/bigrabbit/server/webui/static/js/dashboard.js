@@ -4204,7 +4204,7 @@
                 let lines = [];
 
                 lines.push('BigRabbit - LLM inference, optimized for your Mac');
-                lines.push('https://github.com/jundot/bwr');
+                lines.push('https://github.com/zaoxing/big-white-rabbit');
                 if (this.benchRunExternal) {
                     lines.push(`Benchmark Model: ${this.benchRunExternal.model} @ ${this.benchRunExternal.base_url}`);
                     lines.push('Engine: External OpenAI-compatible endpoint');

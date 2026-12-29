@@ -138,7 +138,7 @@ private struct SectionPicker: View {
 private struct ProfilesTab: View {
     var vm: ModelSettingsScreenVM
     /// Source of `.preset` chips — the shipped JSON bundle, refreshable
-    /// from bwr.ai via `POST /api/presets/refresh`. Replaces the legacy
+    /// from a remote service via `POST /api/presets/refresh`. Replaces the legacy
     /// `vm.templates.filter { isBuiltin }` source after Phase 1 retired
     /// the server-side builtin templates.
     let presetStore: PresetBundleStore
