@@ -46,6 +46,11 @@ platforms = ["macosx_arm64"]
 # prose included. Why a wheel and not this directory: venvstacks locks with
 # hashes and installs with `--only-binary :all:`, and pip refuses to hash a
 # file:// URL that points at a directory.
+#
+# mlx-lm comes from a wheel build.py makes of its main branch, at the commit
+# pinned there: Qwen4's layers are in no release yet, and a git requirement
+# would be a source build. Its placeholder follows the same rule as the first.
 requirements = [
     "big-white-rabbit[serve] @ @BWR_WHEEL@",
+    "mlx-lm @ @MLX_LM_WHEEL@",
 ]

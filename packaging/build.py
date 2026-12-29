@@ -18,6 +18,10 @@ the committed spec's `@BWR_WHEEL@` placeholder, writing the resolved copy
 into the build directory. The generated file is disposable; the template is
 the source of truth, and it stays free of any absolute path so it does not
 hard-code one developer's home directory.
+
+mlx-lm is bundled the same way, from the commit pinned below, for as long as
+the layers bwr serves (Qwen4) are on its main branch and in no release: a
+git requirement is a source build, which `--only-binary :all:` refuses.
 """
 
 from __future__ import annotations
@@ -42,7 +46,14 @@ FINGERPRINT_FILES = (
     REPO_ROOT / "pyproject.toml",
     SPEC_TEMPLATE,
     REPO_ROOT / "uv.lock",
+    Path(__file__).resolve(),  # the mlx-lm pin below
 )
+
+# The mlx-lm the bundle carries: main at the commit Qwen4 was tested on (README,
+# Qwen4). No release up to 0.32.2 has its layers; once one does, drop this and
+# the second requirement in venvstacks.toml, and the index's wheel is used again.
+MLX_LM_REPO = "https://github.com/ml-explore/mlx-lm"
+MLX_LM_COMMIT = "bd0c171d51c5791b9640688ae23b915cf3fdf4b5"
 # bwr's own sources MUST be in here. They were not at first, and the result
 # was a bundle that built happily around a stale wheel: the app spawned
 # `bwr serve --preload first` and the embedded (older) bwr answered
@@ -116,9 +127,32 @@ def build_wheel() -> Path:
     shutil.rmtree(staging)
     # Keep only this build's wheel; the others can never be referenced again.
     for other in WHEELHOUSE.iterdir():
-        if other != final_dir:
+        if other != final_dir and not other.name.startswith(_MLX_LM_PREFIX):
             shutil.rmtree(other) if other.is_dir() else other.unlink()
     return final
+
+
+_MLX_LM_PREFIX = "mlx-lm-"
+
+
+def build_mlx_lm_wheel() -> Path:
+    """A wheel of mlx-lm at MLX_LM_COMMIT, built once per commit."""
+    final_dir = WHEELHOUSE / f"{_MLX_LM_PREFIX}{MLX_LM_COMMIT[:12]}"
+    built = sorted(final_dir.glob("mlx_lm-*.whl"))
+    if not built:
+        final_dir.mkdir(parents=True, exist_ok=True)
+        venv_python = REPO_ROOT / ".venv" / "bin" / "python"
+        python = str(venv_python) if venv_python.exists() else sys.executable
+        print(f"  building mlx-lm {MLX_LM_COMMIT[:12]} wheel with {python}", flush=True)
+        subprocess.run([python, "-m", "pip", "wheel", f"mlx-lm @ git+{MLX_LM_REPO}@{MLX_LM_COMMIT}",
+                        "--no-deps", "--wheel-dir", str(final_dir)], check=True)
+        built = sorted(final_dir.glob("mlx_lm-*.whl"))
+        if not built:
+            raise SystemExit(f"no mlx-lm wheel produced in {final_dir}")
+    for other in WHEELHOUSE.glob(f"{_MLX_LM_PREFIX}*"):
+        if other != final_dir:
+            shutil.rmtree(other)
+    return built[-1]
 
 
 LAYER_ROOT = PACKAGING / "_build" / "framework-mlx-base"
@@ -172,10 +206,11 @@ def purge_installed_bwr() -> None:
 
 
 def render_spec() -> Path:
-    """Write the spec with @BWR_WHEEL@ resolved to a freshly built wheel."""
+    """Write the spec with its two wheel placeholders resolved to built wheels."""
     GENERATED_SPEC.parent.mkdir(parents=True, exist_ok=True)
     wheel = build_wheel()
-    text = SPEC_TEMPLATE.read_text().replace("@BWR_WHEEL@", wheel.as_uri())
+    text = (SPEC_TEMPLATE.read_text().replace("@BWR_WHEEL@", wheel.as_uri())
+            .replace("@MLX_LM_WHEEL@", build_mlx_lm_wheel().as_uri()))
     GENERATED_SPEC.write_text(text)
     return GENERATED_SPEC
 

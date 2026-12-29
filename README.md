@@ -247,7 +247,8 @@ prefill. Details in `python/bwr/server/ctxbench.py`.
 
 `Qwen4-35B-A3B` runs on the MLX backend, text only. Its layers are on mlx-lm's main branch and in
 no release up to 0.32.2, so install that first; `engine/mlx_qwen4.py` supplies the `qwen4_moe` name
-it still lacks. Tested at this commit:
+it still lacks. The Mac app's bundle carries mlx-lm at this commit (`packaging/build.py`); from a
+checkout, install it yourself:
 
 ```bash
 pip install 'mlx-lm @ git+https://github.com/ml-explore/mlx-lm@bd0c171d51c5791b9640688ae23b915cf3fdf4b5'
