@@ -780,7 +780,7 @@ private struct UploadStatusRow: View {
                     .foregroundStyle(theme.redDot)
                 Text(String(localized: "bench.accuracy.upload.failed",
                             defaultValue: "Community upload failed",
-                            comment: "Accuracy result card status when the bwr.ai upload failed"))
+                            comment: "Accuracy result card status when the upload failed"))
                     .font(.brText(11))
                     .foregroundStyle(theme.redDot)
                 Text(err)
@@ -797,10 +797,10 @@ private struct UploadStatusRow: View {
                     .foregroundStyle(upload.duplicate == true ? theme.textTertiary : theme.greenDot)
                 Text(upload.duplicate == true
                      ? String(localized: "bench.accuracy.upload.already",
-                              defaultValue: "Already on bwr.ai",
+                              defaultValue: "Already uploaded",
                               comment: "Accuracy result card status when the leaderboard already has this result")
                      : String(localized: "bench.accuracy.upload.submitted",
-                              defaultValue: "Uploaded to bwr.ai",
+                              defaultValue: "Uploaded",
                               comment: "Accuracy result card status after a successful community upload"))
                     .font(.brText(11))
                     .foregroundStyle(theme.textSecondary)

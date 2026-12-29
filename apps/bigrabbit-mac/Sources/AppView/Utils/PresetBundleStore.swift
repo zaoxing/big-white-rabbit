@@ -4,7 +4,7 @@
 //   1. Disk cache (~/Library/Application Support/BigRabbit/preset_cache.json)
 //   2. Bundled fixture (Contents/Resources/bigrabbit/admin/static/br_preset.json)
 //      — staged into the .app by Scripts/build.sh from the br package.
-//   3. Remote refresh via POST /admin/api/presets/refresh (bwr.ai proxy).
+//   3. Remote refresh via POST /admin/api/presets/refresh (remote proxy).
 //
 // Replaces the previous behavior of treating `/api/profile-templates`
 // entries with `is_builtin: true` as presets. Server-side builtins are

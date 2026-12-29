@@ -706,7 +706,7 @@ private struct TextExportSection: View {
 
 // MARK: - Community leaderboard upload
 
-/// Renders the result of the post-bench upload to the public bwr.ai
+/// Renders the result of the post-bench upload to a public results site
 /// leaderboard. The upload happens server-side automatically after every
 /// run (bigrabbit/admin/benchmark.py:_upload_to_br_ai); we just surface the
 /// state. Three modes:
@@ -738,7 +738,7 @@ private struct UploadSection: View {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
                         Text(String(localized: "bench.throughput.upload.uploading",
-                                    defaultValue: "Uploading to bwr.ai…",
+                                    defaultValue: "Uploading…",
                                     comment: "Status label while bench results are being uploaded to the community leaderboard"))
                             .font(.brText(11.5))
                             .foregroundStyle(theme.textSecondary)

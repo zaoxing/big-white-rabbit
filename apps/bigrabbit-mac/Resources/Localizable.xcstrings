@@ -775,43 +775,43 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Already on bwr.ai"
+            "value" : "Already uploaded"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "bwr.aiに既に存在"
+            "value" : "既にアップロード済み"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "bwr.ai에 이미 있음"
+            "value" : "이미 업로드됨"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Уже есть на bwr.ai"
+            "value" : "Уже загружено"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "bwr.ai 上已存在"
+            "value" : "已存在"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "bwr.ai 上已存在"
+            "value" : "已存在"
           }
         }
       }
     },
     "bench.accuracy.upload.failed" : {
-      "comment" : "Accuracy result card status when the bwr.ai upload failed",
+      "comment" : "Accuracy result card status when the upload failed",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
@@ -901,37 +901,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uploaded to bwr.ai"
+            "value" : "Uploaded"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "bwr.aiにアップロード済み"
+            "value" : "アップロード済み"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "bwr.ai에 업로드됨"
+            "value" : "업로드됨"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Загружено на bwr.ai"
+            "value" : "Загружено"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已上传到 bwr.ai"
+            "value" : "已上传"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已上傳到 bwr.ai"
+            "value" : "已上傳"
           }
         }
       }
@@ -5287,19 +5287,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uploading to bwr.ai…"
+            "value" : "Uploading…"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Загрузка на bwr.ai…"
+            "value" : "Загрузка…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "上传到 bwr.ai 中…"
+            "value" : "上传中…"
           }
         }
       }
@@ -12972,19 +12972,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Refresh presets from bwr.ai"
+            "value" : "Refresh presets"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Обновить пресеты с bwr.ai"
+            "value" : "Обновить пресеты"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "从 bwr.ai 刷新预设"
+            "value" : "刷新预设"
           }
         }
       }

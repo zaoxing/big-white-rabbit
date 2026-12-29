@@ -2,7 +2,7 @@
 // the per-model settings UI. Mirrors `bigrabbit/admin/static/br_preset.json`
 // (the same file HTML's `loadPresets()` reads from localStorage cache or
 // the static fixture). The remote-refresh endpoint
-// `POST /admin/api/presets/refresh` proxies bwr.ai and returns this
+// `POST /admin/api/presets/refresh` proxies a remote service and returns this
 // same shape so we can decode it identically whether it came from
 // the bundled fixture or a live fetch.
 
