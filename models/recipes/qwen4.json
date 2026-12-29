@@ -1,0 +1,21 @@
+{
+  "comment": "Qwen4-35B-A3B MoE (40 layers, 256 experts, 8 a token) on MLX 4-bit weights, text only, 29 GiB. Needs mlx-lm main (README, Qwen4). Measured 2026-12-28 on an M1 Max with 64 GB through bwr serve, two alternating runs next to oMLX 0.8.5 on the same weights. Prefix cache and batching on: a repeated 3.4k-token prompt answers in 0.03 s, four requests decode at 96-98 tok/s together. To load less, add mlx_ngram_ssd (21 GB, about 55 tok/s) or mlx_expert_ssd 64 with it (8 GB, 20-21 tok/s).",
+  "model": "models/Qwen4-35B-A3B-4bit-text",
+  "engine": "mlx",
+  "n_ctx": 32768,
+  "n_seq_max": 4,
+  "mlx_prefix_cache": true,
+  "mlx_prefix_cache_size": 2,
+  "mlx_batch": true,
+  "served_model_name": "Qwen4-35B-A3B-4bit-text",
+  "bench": {
+    "engine": "mlx",
+    "date": "2026-12-28",
+    "protocol": "bwr serve, streaming client, 200 greedy tokens per request, two alternating runs",
+    "tok_s": 65,
+    "single_tok_s": [60, 69],
+    "concurrent_4_agg_tok_s": [96, 98],
+    "first_token_s": {"3446_tokens": [7.3, 7.4], "14646_tokens": [29.6, 30.0], "3446_tokens_repeat": 0.03},
+    "memory_gb": 33
+  }
+}
