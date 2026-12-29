@@ -170,9 +170,11 @@ def _cmd_serve(argv: list[str]) -> int:
         prog="bwr serve", description="Serve an OpenAI-compatible API over a GGUF model."
     )
     _add_model_args(ap, required=False)
-    ap.add_argument("--recipe", default=None, metavar="PATH|27b|30b",
-                    help="ready-to-use recipe: path to JSON or shorthand '27b' (MLX 15.7 tok/s decode-only) / '30b' (Metal 58.2 tok/s, prefix-cache 200× on 21k) / '30b-mlx' (the same MoE on MLX weights); see models/recipes/")
-    ap.add_argument("--receipt", default=None, metavar="PATH|27b|30b",
+    ap.add_argument("--recipe", default=None, metavar="PATH|qwen4",
+                    help="ready-to-use recipe: path to JSON or shorthand 'qwen4' "
+                         "(Qwen4-35B-A3B on MLX, 65 tok/s, prefix cache and batching on); "
+                         "see models/recipes/")
+    ap.add_argument("--receipt", default=None, metavar="PATH|qwen4",
                     help=argparse.SUPPRESS)  # deprecated alias for --recipe
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=1919)
@@ -279,18 +281,14 @@ def _cmd_serve(argv: list[str]) -> int:
         elif tok in ("-m", "-c"):
             explicit.add({"-m": "model", "-c": "ctx_size"}[tok])
 
-    # --recipe shorthand: 27b → models/recipes/27b.json, 30b → 30b.json (with --receipt deprecated alias)
+    # --recipe shorthand: qwen4 -> models/recipes/qwen4.json (--receipt is a deprecated alias)
     recipe_arg = args.recipe if args.recipe is not None else args.receipt
     if recipe_arg is not None:
         import json
         import pathlib
         recipe_path = recipe_arg
-        if recipe_path in ("27b", "27B", "qwen27b", "27"):
-            recipe_path = "models/recipes/27b.json"
-        elif recipe_path in ("30b", "30B", "qwen30b", "30", "moe"):
-            recipe_path = "models/recipes/30b.json"
-        elif recipe_path in ("30b-mlx", "30B-mlx", "30bmlx", "moe-mlx"):
-            recipe_path = "models/recipes/30b-mlx.json"
+        if recipe_path.lower() in ("qwen4", "qwen4-35b", "35b"):
+            recipe_path = "models/recipes/qwen4.json"
         p = pathlib.Path(recipe_path)
         if not p.exists():
             print(f"bwr: recipe {recipe_arg!r} not found at {p}", file=sys.stderr)

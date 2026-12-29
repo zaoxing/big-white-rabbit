@@ -40,12 +40,23 @@ def _serve_kwargs(monkeypatch, argv):
     return rc, captured
 
 
-def test_kv_type_flag_and_recipe_key_reach_serve(monkeypatch, rootdir, tmp_path):
+@pytest.fixture
+def metal_recipe(tmp_path):
+    """A recipe that sets the knobs a GGUF model is tuned with."""
+    path = tmp_path / "metal.json"
+    path.write_text(json.dumps({
+        "model": "models/x.gguf", "engine": "metal", "n_ctx": 8192, "n_batch": 2048, "n_ubatch": 512,
+        "n_seq_max": 2, "n_threads": 0, "n_threads_batch": 0, "kv_unified": True, "speculative": True,
+        "spec_max_drafts": 4, "prefix_cache": True, "flash_attn": True}))
+    return str(path)
+
+
+def test_kv_type_flag_and_recipe_key_reach_serve(monkeypatch, rootdir, tmp_path, metal_recipe):
     """--kv-type is llama.cpp's type_k/type_v; the default stays f16, a
     recipe can set it, and an explicit flag wins over the recipe."""
-    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", "30b"])
+    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", metal_recipe])
     assert rc == 0 and kw["kv_type"] == "f16"
-    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", "30b", "--kv-type", "q8_0"])
+    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", metal_recipe, "--kv-type", "q8_0"])
     assert rc == 0 and kw["kv_type"] == "q8_0"
     recipe = tmp_path / "r.json"
     recipe.write_text('{"model": "models/x.gguf", "engine": "metal", "kv_type": "q4_0"}')
@@ -53,8 +64,8 @@ def test_kv_type_flag_and_recipe_key_reach_serve(monkeypatch, rootdir, tmp_path)
     assert rc == 0 and kw["kv_type"] == "q4_0"
 
 
-def test_30b_recipe_forwards_tuned_knobs(monkeypatch, rootdir):
-    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", "30b"])
+def test_a_recipe_forwards_every_tuned_knob(monkeypatch, rootdir, metal_recipe):
+    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", metal_recipe])
     assert rc == 0
     assert kw["engine"] == "metal"
     assert kw["n_ctx"] == 8192
@@ -70,46 +81,41 @@ def test_30b_recipe_forwards_tuned_knobs(monkeypatch, rootdir):
     assert kw["flash_attn"] is True
 
 
-def test_30b_mlx_recipe_forwards_the_swept_knobs(monkeypatch, rootdir):
-    """The MoE on MLX weights: prefix cache and batching on (both measured
-    free on decode), speculation off (the gate parks it), KV f16 (8-bit
-    cost 14% and changed the output)."""
-    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", "30b-mlx"])
+@pytest.mark.parametrize("name", ["qwen4", "Qwen4", "35b"])
+def test_the_qwen4_recipe_forwards_what_was_measured(monkeypatch, rootdir, name):
+    """Qwen4 on MLX weights: prefix cache and batching on, as benchmarked; everything loaded."""
+    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", name])
     assert rc == 0
     assert kw["engine"] == "mlx"
-    assert kw["model"] == "models/Qwen3-30B-A3B-4bit"
-    assert kw["n_ctx"] == 8192 and kw["n_seq_max"] == 4
+    assert kw["model"] == "models/Qwen4-35B-A3B-4bit-text"
+    assert kw["n_ctx"] == 32768 and kw["n_seq_max"] == 4
     assert kw["mlx_prefix_cache"] is True and kw["mlx_batch"] is True
     assert kw["speculative"] is False
-    assert kw.get("mlx_kv_bits") is None
+    assert kw["mlx_ngram_ssd"] is False and kw["mlx_expert_ssd"] == 0
+    assert kw["safety_config"] is None
 
 
-def test_27b_recipe_forwards_mlx_defaults(monkeypatch, rootdir):
-    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", "27b"])
-    assert rc == 0
-    assert kw["engine"] == "mlx"
-    assert kw["n_ctx"] == 8192
-    assert kw["speculative"] is False
-    assert kw["prefix_cache"] is False
-    assert kw["mlx_prefix_cache"] is True
-    assert kw["mlx_prefix_cache_size"] == 2
+def test_the_retired_recipes_are_not_found(monkeypatch, rootdir, capsys):
+    for name in ("27b", "30b", "30b-mlx"):
+        rc, _ = _serve_kwargs(monkeypatch, ["--recipe", name])
+        assert rc == 2 and "not found" in capsys.readouterr().err
 
 
-def test_explicit_flag_beats_recipe(monkeypatch, rootdir):
-    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", "30b", "--n-seq-max", "8"])
+def test_explicit_flag_beats_recipe(monkeypatch, rootdir, metal_recipe):
+    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", metal_recipe, "--n-seq-max", "8"])
     assert rc == 0
     assert kw["n_seq_max"] == 8
 
 
-def test_no_flash_attn_flag_reaches_engine(monkeypatch, rootdir):
-    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", "30b", "--no-flash-attn"])
+def test_no_flash_attn_flag_reaches_engine(monkeypatch, rootdir, metal_recipe):
+    rc, kw = _serve_kwargs(monkeypatch, ["--recipe", metal_recipe, "--no-flash-attn"])
     assert rc == 0
     assert kw["flash_attn"] is False
 
 
-def test_draft_model_disables_spec_with_warning(monkeypatch, rootdir, capsys):
+def test_draft_model_disables_spec_with_warning(monkeypatch, rootdir, capsys, metal_recipe):
     rc, kw = _serve_kwargs(
-        monkeypatch, ["--recipe", "30b", "--draft-model", "models/tiny.gguf"]
+        monkeypatch, ["--recipe", metal_recipe, "--draft-model", "models/tiny.gguf"]
     )
     assert rc == 0
     assert kw["draft_model_path"] == "models/tiny.gguf"
@@ -221,7 +227,7 @@ def _serve_help() -> str:
     return " ".join(buf.getvalue().split())
 
 
-@pytest.mark.parametrize("shorthand", ["27b", "30b"])
+@pytest.mark.parametrize("shorthand", ["qwen4"])
 def test_recipe_help_quotes_the_recipes_own_bench(rootdir, shorthand):
     """The throughput figure lives in three places -- the recipe JSON's
     `bench.tok_s`, the README table, and this help string -- and it has now
@@ -241,10 +247,10 @@ def test_recipe_help_quotes_the_recipes_own_bench(rootdir, shorthand):
     )
 
 
-def test_recipe_help_does_not_quote_the_retired_27b_figure():
-    """13.2 was the censored Qwen3.8-27B-MLX-4bit, which is not on disk any
-    more and was never comparable to the build the recipe now points at."""
-    assert "13.2" not in _serve_help()
+def test_recipe_help_names_no_retired_recipe():
+    """The 27B and 30B recipes are gone; their shorthands and figures must not linger in the help."""
+    text = _serve_help()
+    assert not any(old in text for old in ("27b", "30b", "15.7", "58.2", "13.2"))
 
 
 def test_serve_accepts_every_flag_the_macos_app_passes(monkeypatch, rootdir, tmp_path):
