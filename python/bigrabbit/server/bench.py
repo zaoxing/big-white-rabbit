@@ -39,6 +39,8 @@ from typing import Any
 #: Filler repeated to build a prompt of a requested length. A single common
 #: word tokenises ~1:1, so the target length is reached without a search.
 _FILLER = "word "
+# The untimed request before a run's rows: long enough to take the prefill path.
+_WARM_TOKENS = 256
 
 
 @dataclass
@@ -252,6 +254,7 @@ class BenchRunner:
         self, run: BenchRun, tests: list[tuple[int, int, str]], gen: int
     ) -> None:
         try:
+            await self._warm(run.model_id)
             for pp, bs, kind in tests:
                 if run._cancel is not None and run._cancel.is_set():
                     run.status = "cancelled"
@@ -270,6 +273,37 @@ class BenchRunner:
         finally:
             if self._active == run.bench_id:
                 self._active = None
+
+    async def _warm(self, model_id: str) -> None:
+        """One short, untimed request before the rows.
+
+        A model's first request after it loads pays for things no later one does (its
+        weights reaching the GPU, kernels compiling): on Qwen4-35B-A3B the first row read
+        134 tok/s of prefill and the same row run again 349. Whichever row came first
+        carried that, so a run right after a load disagreed with the next one. Failures
+        are left for the rows to report.
+        """
+        from ..engine.config import RequestParams
+        from .common import submit_request
+
+        try:
+            served, engine, renderer, _overlay = await self._resolve(model_id)
+        except Exception:  # noqa: BLE001 - the first row says what is wrong
+            return
+        self._request_started(served)
+        try:
+            rid = await submit_request(
+                engine, _prompt_of_length(renderer, _WARM_TOKENS, uuid.uuid4().hex[:8]),
+                RequestParams(temp=0.0, max_tokens=4, stop_at_eog=False))
+            try:
+                async for _ in engine.stream(rid):
+                    pass
+            finally:
+                engine.release(rid)
+        except Exception:  # noqa: BLE001 - see above
+            pass
+        finally:
+            self._request_finished(served)
 
     async def _one(
         self, model_id: str, pp: int, gen: int, batch: int, kind: str
@@ -312,7 +346,10 @@ class BenchRunner:
         from ..engine.config import RequestParams
         from .common import counts_as_token, submit_request
 
-        prompt = _prompt_of_length(renderer, pp)
+        # New to any prefix cache: with one, a row would otherwise find the shorter row
+        # before it (or its own last run) already processed and report a prefill it
+        # did not do.
+        prompt = _prompt_of_length(renderer, pp, uuid.uuid4().hex[:8])
         # Greedy and EOG-free: the run must generate exactly `gen` tokens, or
         # the rates describe different amounts of work per row.
         params = RequestParams(temp=0.0, max_tokens=gen, stop_at_eog=False)
@@ -366,7 +403,10 @@ class BenchRunner:
         # Prefill rate counts every row's prompt: a batch of 4 processed 4
         # prompts, even though they overlapped.
         result.processing_tps = (pp * batch / ttft_s) if ttft_s > 0 else None
-        result.gen_tps = (generated / decode_s) if decode_s > 0 else None
+        # From the first token to the last: the first token's own time is in the time to
+        # first token, so it is not in the count either. Counting it read 3% high at 32
+        # tokens.
+        result.gen_tps = ((generated - batch) / decode_s) if decode_s > 0 and generated > batch else None
         per_row = statistics.mean(counts) if counts else 0
         result.tpot_ms = (
             (decode_s / (per_row - 1)) * 1000 if per_row > 1 else None
@@ -375,15 +415,16 @@ class BenchRunner:
         return result
 
 
-def _prompt_of_length(renderer: Any, target_tokens: int) -> str:
-    """A prompt of about `target_tokens` tokens.
+def _prompt_of_length(renderer: Any, target_tokens: int, salt: str = "") -> str:
+    """A prompt of about `target_tokens` tokens, starting with `salt` when one is given
+    (so no two prompts share a beginning).
 
     Approximate on purpose. Tokenising in a loop to hit an exact count costs
     more than the precision buys: the measured rates use the REQUESTED length
     consistently, so a few tokens either way shifts every row equally and
     changes no comparison.
     """
-    text = _FILLER * max(1, target_tokens)
+    text = (f"{salt} " if salt else "") + _FILLER * max(1, target_tokens)
     try:
         n = len(renderer.tokenize(text, add_special=True, parse_special=True))
         if n > target_tokens and n > 0:
