@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/bigrabbit-logo.png" width="220" alt="BigRabbit"></p>
+
 # BigRabbit for Mac
 
 The Apple Silicon sibling of [BigRabbit](https://github.com/ProjectDMX/BigRabbit), which serves on
