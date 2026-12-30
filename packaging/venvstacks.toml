@@ -51,6 +51,6 @@ platforms = ["macosx_arm64"]
 # pinned there: Qwen4's layers are in no release yet, and a git requirement
 # would be a source build. Its placeholder follows the same rule as the first.
 requirements = [
-    "bigrabbit[serve] @ @BR_WHEEL@",
+    "bigrabbit[serve,safety] @ @BR_WHEEL@",
     "mlx-lm @ @MLX_LM_WHEEL@",
 ]

@@ -25,6 +25,11 @@ architecture is refused, because shapes do not catch the mistake: the Qwen4-35B-
 2048 wide and would load on Qwen3-30B-A3B, scoring noise with full confidence. The format and the
 machinery are tested here. Detection quality on MLX weights has only had the small check below.
 
+Over a directory of models (`--model-dir`, which is how the Mac app serves) `--safety on` reviews the
+models that have bundled probes and loads the others unreviewed. `GET /v1/safety/status` says which
+are covered and why the rest are not, with the request counts and the latest decisions; the app's
+Safety screen shows it and holds the switch.
+
 ## Plan
 
 BigRabbit's format. Paths are relative to the plan.
@@ -109,5 +114,5 @@ decision runs it.
 ## Not ported
 
 `lcf`, `stop_early`, `aci_guard`, `bigrabbit_guard` and Python probe classes; image spans; the DSH
-approval plugin; keepalives while active mode holds a stream; pool mode (`--model-dir`), since a plan
-belongs to one checkpoint; the Metal backend, which exposes no activations.
+approval plugin; keepalives while active mode holds a stream; a plan of your own over a model directory (`--model-dir` takes `--safety on` only, since a plan
+belongs to one checkpoint); the Metal backend, which exposes no activations.

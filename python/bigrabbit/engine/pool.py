@@ -513,8 +513,34 @@ class ModelPool:
         await self.unload_all(reason="shutdown")
 
 
+def safety_gap(path: str | Path, kind: str) -> str | None:
+    """Why `--safety on` cannot monitor this model, or None if it can.
+
+    A pool serves whatever is in the directory, and probes exist for few architectures, so
+    "on" means "monitor the models that have probes": the others load unmonitored and are
+    reported as such, which a single-model server refuses to do.
+    """
+    if kind != "mlx":
+        return "GGUF models run on the Metal engine, which Safety cannot read"
+    try:
+        from ..safety.config import bundled_plan
+    except ImportError:
+        return "the safety extra is not installed"
+    try:
+        model_type = json.loads((Path(path) / "config.json").read_text()).get("model_type", "")
+    except (OSError, ValueError):
+        return "its config.json could not be read"
+    try:
+        bundled_plan(model_type)
+    except ValueError:
+        return f"no probes are bundled for {model_type or 'this kind of'} models"
+    return None
+
+
 def _build_engine(entry: ModelEntry, config: EngineConfig) -> Any:
     """Construct the backend engine for one entry. Runs off the event loop."""
+    if config.safety_config and safety_gap(entry.path, entry.kind):
+        config = dataclasses.replace(config, safety_config=None)
     if entry.kind == "mlx":
         from .mlx_engine import MLXEngine
 
