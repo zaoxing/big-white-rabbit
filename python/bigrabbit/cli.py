@@ -17,7 +17,9 @@ def _add_model_args(p: argparse.ArgumentParser, required: bool = True) -> None:
     p.add_argument("--model", "-m", required=required, help="model weights: a .gguf file for --engine metal, a directory for --engine mlx")
     p.add_argument("--n-gpu-layers", type=int, default=-1,
                    help="layers on the Metal backend (-1 = all, the unified-memory default)")
-    p.add_argument("--ctx-size", "-c", type=int, default=4096, help="context length")
+    p.add_argument("--ctx-size", "-c", type=int, default=4096,
+                   help="context length (default 4096; with --model-dir and no value, "
+                        "each MLX model gets up to 32768)")
     p.add_argument("--no-flash-attn", action="store_true", help="disable flash attention")
 
 
@@ -420,6 +422,9 @@ def _cmd_serve(argv: list[str]) -> int:
         port=args.port,
         n_gpu_layers=args.n_gpu_layers,
         n_ctx=args.ctx_size,
+        # A directory of models and no context asked for: each MLX model gets
+        # one sized for it, not the 4096 that suits a GGUF's allocated KV cache.
+        n_ctx_auto=args.model_dir is not None and "ctx_size" not in explicit,
         n_batch=args.n_batch,
         n_ubatch=args.n_ubatch,
         n_seq_max=args.n_seq_max,

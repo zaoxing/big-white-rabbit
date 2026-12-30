@@ -285,6 +285,15 @@ class BenchRunner:
         # once every request of the row has drained. NOT around the whole
         # run: a row for a second model would then wait on this one's
         # in-flight count from inside the bracket that holds it up.
+        # Said here, in the row, in words: the engine's own refusal reaches the screen as
+        # "HTTPException 400 prompt is 8192 tokens, capacity is 4096".
+        capacity = getattr(getattr(getattr(engine, "engine", engine), "config", None), "n_ctx", None)
+        if capacity and pp + gen >= capacity:
+            result.error = (
+                f"does not fit: {pp} prompt + {gen} generated tokens need a context above "
+                f"{pp + gen}, and {served} is loaded with {capacity}. Run the Context "
+                "benchmark to raise it, or pick shorter lengths.")
+            return result
         self._request_started(served)
         try:
             return await self._measure(result, engine, renderer, pp, gen, batch)

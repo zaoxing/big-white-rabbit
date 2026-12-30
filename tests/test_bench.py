@@ -423,3 +423,24 @@ def test_a_failed_batch_row_releases_the_bracket_only_after_its_siblings_drain()
         assert at_finish == [(0, 1, 1), (0, 9, 8)]
 
     _run(main())
+
+
+def test_a_length_the_context_cannot_hold_is_a_row_that_says_so():
+    """The engine's own refusal reached the screen as "HTTPException 400 prompt is 8192
+    tokens, capacity is 4096". The row now says what does not fit and what to do."""
+    import types
+
+    async def main():
+        engine = _StubEngine()
+        engine.config = types.SimpleNamespace(n_ctx=4096)
+        runner = BenchRunner(_resolver(engine))
+        started = runner.start("m", prompt_lengths=[1024, 8192], batch_sizes=[1], generation_length=128)
+        body = await _drain(runner, started["bench_id"])
+        assert body["status"] == "completed"
+        by_length = {r["pp"]: r for r in body["results"]}
+        assert by_length[1024]["error"] is None and by_length[1024]["tg_tps"] is not None
+        assert "8192 prompt + 128 generated" in by_length[8192]["error"]
+        assert "loaded with 4096" in by_length[8192]["error"] and by_length[8192]["tg_tps"] is None
+        assert engine.submitted == 1  # the row that cannot fit was never sent
+
+    _run(main())

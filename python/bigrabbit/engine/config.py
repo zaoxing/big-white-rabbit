@@ -30,6 +30,9 @@ class EngineConfig:
     to n_ctx, so these are a request, not a promise; budget against ``ctx.n_batch``."""
 
     n_ctx: int = 4096
+    # Over a model directory, with no context asked for: each MLX model loads with a
+    # context sized for it instead of `n_ctx` (engine/pool.py, default_ctx).
+    n_ctx_auto: bool = False
     n_batch: int = 512
     n_ubatch: int = 512
     # Hard ceiling on concurrency: the seq_id pool is exactly this wide, and llama.cpp
