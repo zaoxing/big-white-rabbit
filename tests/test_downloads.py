@@ -241,7 +241,7 @@ def test_a_download_runs_and_completes(manager, monkeypatch, tmp_path):
     assert task["status"] in ("pending", "downloading")
     assert _wait(lambda: manager.get(task["task_id"])["status"] == "completed")
     done = manager.get(task["task_id"])
-    assert done["progress"] == 1.0
+    assert done["progress"] == 100.0
     assert done["total_size"] == 1000
     assert done["local_dir"] == str(tmp_path / "model")
 
@@ -482,10 +482,33 @@ def test_a_rescan_failure_does_not_fail_the_download(tmp_path, monkeypatch):
 
 def test_progress_is_reported_from_the_tqdm_hook():
     task = Task(task_id="t", repo_id="org/model", total_size=100)
-    bar = dl._make_tqdm(task)(total=100, disable=True)
+    bar = dl._make_tqdm(task)(total=100, disable=True, unit="B", desc="Reconstructing (incomplete total...)")
     bar.update(25)
     assert task.downloaded_size == 25
     assert task.progress == 0.25
+
+
+def test_bytes_are_counted_once_however_many_bars_report_them():
+    """snapshot_download drives three bars of the hook's class: files, bytes received and
+    bytes written. Adding them showed 100% at the halfway point; the written bar alone
+    stood still for most of a file. Progress is the further along of the two byte bars."""
+    task = Task(task_id="t", repo_id="org/model", total_size=100)
+    cls = dl._make_tqdm(task)
+    files = cls(total=3, disable=True, desc="Fetching 3 files")
+    received = cls(total=100, disable=True, unit="B", desc="Downloading bytes")
+    written = cls(total=100, disable=True, unit="B", desc="Reconstructing (incomplete total...)")
+    for _ in range(4):
+        received.update(10)
+    assert task.downloaded_size == 40  # nothing written yet, and it still moves
+    written.update(30)
+    files.update(1)
+    assert task.downloaded_size == 40
+    written.update(30)  # what was already on disk counts though it was not received
+    assert task.downloaded_size == 60 and task.to_dict()["progress"] == 60.0
+    # Every bar still stops a cancelled download.
+    task._cancel.set()
+    with pytest.raises(dl._Cancelled):
+        files.update(1)
 
 
 def test_the_tqdm_hook_aborts_a_cancelled_download():
@@ -688,3 +711,13 @@ def test_search_finds_both_formats_and_model_info_says_what_a_download_takes(mon
     # The card sheet in the Mac app cannot decode a reply without `model_card`.
     assert info["model_card"] == "# Title\nBody" and info["files"][1]["size_formatted"] == "30 B"
     assert info["is_adapter"] is False and hub.model_info("a/lora")["is_adapter"] is True
+
+
+def test_a_task_reports_its_progress_as_a_percentage():
+    """The Mac app prints `Int(progress)%` and draws `progress / 100`; the dashboard appends
+    "%" as well. The 0-1 ratio made a download read 0% until it finished at 1%."""
+    task = Task(task_id="t", repo_id="org/model", total_size=400, downloaded_size=100)
+    assert task.to_dict()["progress"] == 25.0
+    task.downloaded_size = 999  # a resumed file can report more than the listing said
+    assert task.to_dict()["progress"] == 100.0
+    assert Task(task_id="t", repo_id="org/model").to_dict()["progress"] == 0.0
