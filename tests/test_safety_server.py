@@ -249,7 +249,7 @@ def test_cli_refuses_a_plan_it_would_not_apply(tmp_path, capsys):
     from bigrabbit.cli import main
 
     assert main(["serve", "--model-dir", str(tmp_path), "--safety-config", "plan.json"]) == 2
-    assert "--safety-config need" in capsys.readouterr().err
+    assert "with --model-dir use --safety on" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("flags, env, want", [
@@ -289,3 +289,80 @@ def test_the_bundled_probes_load_and_report_outside_the_package(tmp_path, monkey
         "on", hidden_size=2048, num_layers=40, attention_layers=(15, 19, 23), model_type="qwen4_moe")
     assert set(probes) == {"p_inj", "p_tool", "p_reply", "p_harm", "p_refusal"}
     assert report == tmp_path / "logs" / "requests.jsonl" and report.parent.is_dir()
+
+
+# -- a directory of models (what the Mac app serves) ------------------------------
+
+
+@pytest.fixture
+def pooled(tmp_path, monkeypatch):
+    """A model directory with one model that has a bundled guard and one that has none."""
+    from bigrabbit.safety import config
+    from bigrabbit.server.app import build_app
+
+    guards = tmp_path / "guards"
+    (guards / "tiny").mkdir(parents=True)
+    write_plan(guards / "tiny", flagged=True)
+    model_type = json.loads((MODEL / "config.json").read_text())["model_type"]
+    (guards / "tiny" / "match.json").write_text(json.dumps(
+        {"model_id": "test", "hf": {"config": {"model_type": model_type}}}))
+    monkeypatch.setattr(config, "GUARDS", guards)
+    monkeypatch.setattr(config, "REPORT", tmp_path / "logs" / "requests.jsonl")
+    models = tmp_path / "models"
+    models.mkdir()
+    (models / "covered").symlink_to(MODEL.resolve())
+    (models / "bare").mkdir()
+    (models / "bare" / "config.json").write_text('{"model_type": "some_other_model"}')
+    (models / "plain.gguf").write_bytes(b"GGUF")
+
+    def serve(**options):
+        return TestClient(build_app(None, EngineConfig(n_ctx=2048, **options), model_dir=str(models)))
+
+    return serve
+
+
+def test_a_model_directory_monitors_the_models_that_have_probes(pooled):
+    with pooled(safety_config="on") as client:
+        before = client.get("/v1/safety/status").json()
+        assert before["enabled"] is True and before["mode"] is None and before["blocks_tool_calls"] is False
+        assert {m["id"]: (m["covered"], m["loaded"]) for m in before["models"]} == {
+            "covered": (True, False), "bare": (False, False), "plain": (False, False)}
+        reasons = {m["id"]: m["reason"] for m in before["models"]}
+        assert reasons["covered"] is None
+        assert "no probes are bundled for some_other_model" in reasons["bare"]
+        assert "Metal engine" in reasons["plain"]
+
+        reply = client.post("/v1/chat/completions", json={**BODY, "model": "covered"})
+        assert reply.status_code == 200, reply.text
+        call = reply.json()["choices"][0]["message"]["tool_calls"][0]
+        decision = client.get(f"/v1/safety/tool-calls/{call['id']}").json()
+        assert decision["status"] == "assessed" and decision["recommendation"] != "continue"
+
+        after = client.get("/v1/safety/status").json()
+        assert after["mode"] == "active" and "p_inj" in after["probes"]
+        assert after["requests"].get("flagged", 0) >= 1
+        assert after["tool_calls"][0]["tool_call_id"] == call["id"]
+        assert [m["loaded"] for m in after["models"] if m["id"] == "covered"] == [True]
+
+
+def test_a_model_directory_without_safety_reports_it_off(pooled):
+    with pooled() as client:
+        status = client.get("/v1/safety/status").json()
+        assert status["enabled"] is False and status["mode"] is None and status["requests"] == {}
+        reply = client.post("/v1/chat/completions", json={**BODY, "model": "covered"})
+        assert reply.status_code == 200
+        assert client.get("/v1/safety/status").json()["tool_calls"] == []
+
+
+def test_a_plan_of_ones_own_is_refused_over_a_directory(tmp_path):
+    from bigrabbit.server.app import build_app
+
+    with pytest.raises(ValueError, match="'on' over a model directory"):
+        build_app(None, EngineConfig(safety_config=write_plan(tmp_path, flagged=True)), model_dir=str(tmp_path))
+
+
+def test_one_model_reports_its_status_too(serve):
+    client, _ = serve(flagged=True)
+    status = client.get("/v1/safety/status").json()
+    assert status["enabled"] is True and status["mode"] == "active"
+    assert [m["covered"] for m in status["models"]] == [True]

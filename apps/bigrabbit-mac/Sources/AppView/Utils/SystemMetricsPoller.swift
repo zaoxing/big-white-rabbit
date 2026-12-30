@@ -1,7 +1,7 @@
 // PR 15 — System metrics for the Status screen.
 //
-// The redesign's System block exposes live RAM usage, thermal state, and
-// the GPU/utilization proxy alongside the existing uptime and version rows.
+// The System block exposes live RAM usage and thermal state alongside the
+// model-memory, uptime and version rows.
 // We poll Mach (`host_statistics64`) every 5 seconds on-screen — cheap,
 // kernel-resident, no entitlements required. `ProcessInfo.thermalState`
 // changes infrequently but we re-read it on the same tick to avoid a
@@ -120,15 +120,8 @@ final class SystemMetricsPoller {
         }
     }
 
-    /// Format bytes as a 1-decimal GB string ("34.6"). Uses decimal GB
-    /// (10^9) to match how macOS reports system memory in About This Mac
-    /// — using GiB here would print 32 GB machines as "29.8".
-    nonisolated static func formatBytesAsGB(_ bytes: UInt64) -> String {
-        let gb = Double(bytes) / 1_000_000_000.0
-        return String(format: "%.1f", gb)
-    }
-
-    /// Format binary memory units for the macOS system-memory panel.
+    /// Format bytes as a 1-decimal string in binary units ("34.6"), the
+    /// unit both memory rows on the Status screen are labelled in.
     nonisolated static func formatBytesAsGiB(_ bytes: UInt64) -> String {
         let gib = Double(bytes) / 1_073_741_824.0
         return String(format: "%.1f", gib)

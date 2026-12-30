@@ -1,16 +1,10 @@
-// PR 9 — Integrations.
+// Integrations: the coding agents `br launch` can start against the local
+// server (Claude Code, Codex CLI, OpenCode), each as a command to copy.
 //
-// Routes Claude Code requests to local models or to the cloud, exposes the
-// other named integrations (Codex / OpenCode / OpenClaw / Hermes / Pi /
-// Copilot) as model popups with per-tool launch commands, and renders the
-// Claude Code setup command — both the simple `br launch claude` form and
-// an "Advanced" env-var recipe that targets the real `claude` binary
-// directly. The model popups read their options from /admin/api/models so
-// the user can only pick something the server actually has on disk.
-//
-// The OpenAI Compatibility section + Connected Apps from the design canvas
-// are skipped: there are no matching server fields. We keep every shipped
-// row honestly wired.
+// The server stores no integration settings, so nothing on this screen is
+// saved: the model picker only decides whether the commands carry `--model`,
+// and `--server` is added when the app's server is not at the CLI's default
+// address.
 
 import SwiftUI
 
@@ -20,184 +14,117 @@ struct IntegrationsScreen: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ClaudeCodeSection(vm: vm, client: services.client)
-            ClaudeSetupCommandSection(vm: vm)
-            OtherIntegrationsSection(vm: vm, client: services.client)
-            MCPSection(vm: vm, client: services.client)
+            AgentsSection(vm: vm)
+            ClaudeDirectSection(vm: vm)
 
             FooterBar(error: vm.lastError)
         }
-        .task { await vm.load(client: services.client) }
+        .task(id: "\(services.config.host):\(services.config.port)") {
+            vm.setEndpoint(host: services.config.host, port: services.config.port)
+            await vm.load(client: services.client)
+        }
     }
 }
 
-// MARK: - Claude Code
+// MARK: - Agents
 
-private struct ClaudeCodeSection: View {
+private struct AgentsSection: View {
     @Bindable var vm: IntegrationsScreenVM
-    let client: BRClient
+    @Environment(\.brTheme) private var theme
 
     var body: some View {
         SectionHeader(
-            String(localized: "integrations.section.claude_code",
-                   defaultValue: "Claude Code",
-                   comment: "Section header for the Claude Code integration"),
-            subtitle: String(localized: "integrations.section.claude_code.sub",
-                             defaultValue: "Route Claude Code requests to local models or the cloud",
-                             comment: "Subtitle for the Claude Code section")
+            String(localized: "integrations.section.agents",
+                   defaultValue: "Coding Agents",
+                   comment: "Section header for the coding agents that can be launched against the local server"),
+            subtitle: String(localized: "integrations.section.agents.sub",
+                             defaultValue: "Run a command in Terminal to start the agent against this server. The agent must already be installed.",
+                             comment: "Subtitle for the Coding Agents section")
         )
 
         ListGroup {
-            Row(label: String(localized: "integrations.claude.mode",
-                              defaultValue: "Mode",
-                              comment: "Row label for the Claude Code mode segmented control")) {
-                Segmented(
-                    selection: vm.bind($vm.claudeMode, save: {
-                        Task { await vm.save(.claudeMode, client: client) }
-                    }),
-                    options: [
-                        ("cloud", String(localized: "integrations.claude.mode.cloud",
-                                          defaultValue: "Cloud",
-                                          comment: "Claude Code mode option: route to cloud")),
-                        ("local", String(localized: "integrations.claude.mode.local",
-                                          defaultValue: "Local",
-                                          comment: "Claude Code mode option: route to local server")),
-                    ]
+            Row(
+                label: String(localized: "integrations.agents.model",
+                              defaultValue: "Model",
+                              comment: "Row label for the model the launch commands name"),
+                sublabel: String(localized: "integrations.agents.model.sub",
+                                 defaultValue: "Server default uses the first model the server lists.",
+                                 comment: "Sublabel for the Integrations model picker")
+            ) {
+                Popup(
+                    selection: $vm.selectedModel,
+                    width: .controlMedium,
+                    options: vm.modelOptions
                 )
             }
-            if vm.claudeMode == "local" {
-                Row(label: String(localized: "integrations.claude.opus",
-                                  defaultValue: "Opus tier",
-                                  comment: "Row label for the Opus model picker")) {
-                    Popup(
-                        selection: vm.bind($vm.opusModel, save: {
-                            Task { await vm.save(.opusModel, client: client) }
-                        }),
-                        width: .controlMedium,
-                        options: vm.modelOptions
-                    )
-                }
-                Row(label: String(localized: "integrations.claude.sonnet",
-                                  defaultValue: "Sonnet tier",
-                                  comment: "Row label for the Sonnet model picker")) {
-                    Popup(
-                        selection: vm.bind($vm.sonnetModel, save: {
-                            Task { await vm.save(.sonnetModel, client: client) }
-                        }),
-                        width: .controlMedium,
-                        options: vm.modelOptions
-                    )
-                }
-                Row(
-                    label: String(localized: "integrations.claude.haiku",
-                                  defaultValue: "Haiku tier",
-                                  comment: "Row label for the Haiku model picker"),
-                    sublabel: String(localized: "integrations.claude.haiku.sub",
-                                     defaultValue: "Used for background tasks and tool calls",
-                                     comment: "Sublabel for the Haiku tier picker")
-                ) {
-                    Popup(
-                        selection: vm.bind($vm.haikuModel, save: {
-                            Task { await vm.save(.haikuModel, client: client) }
-                        }),
-                        width: .controlMedium,
-                        options: vm.modelOptions
-                    )
-                }
-            }
-            Row(
-                label: String(localized: "integrations.claude.context_scaling",
-                              defaultValue: "Context scaling",
-                              comment: "Row label for the Claude Code context scaling toggle"),
-                sublabel: String(localized: "integrations.claude.context_scaling.sub",
-                                 defaultValue: "Stretch context windows for long agentic sessions",
-                                 comment: "Sublabel for the context scaling toggle"),
-                isLast: !vm.contextScaling
-            ) {
-                RowSwitch(isOn: vm.bind($vm.contextScaling, save: {
-                    Task { await vm.save(.contextScaling, client: client) }
-                }))
-            }
-            if vm.contextScaling {
-                Row(
-                    label: String(localized: "integrations.claude.target_context",
-                                  defaultValue: "Target context size",
-                                  comment: "Row label for the Claude Code target context size field"),
-                    sublabel: String(localized: "integrations.claude.target_context.sub",
-                                     defaultValue: "Per-request context window Claude Code will scale toward",
-                                     comment: "Sublabel for the target context size field"),
-                    isLast: true
-                ) {
-                    TextInput(
-                        text: $vm.targetContextSizeText,
-                        mono: true,
-                        suffix: "tk",
-                        width: .controlCompact
-                    )
-                }
-            }
+            agentRow(
+                String(localized: "integrations.tool.claude_code",
+                       defaultValue: "Claude Code",
+                       comment: "Display name for the Claude Code integration"),
+                .claude
+            )
+            agentRow(
+                String(localized: "integrations.tool.codex_cli",
+                       defaultValue: "Codex CLI",
+                       comment: "Display name for the Codex CLI integration"),
+                .codex
+            )
+            agentRow(
+                String(localized: "integrations.tool.opencode",
+                       defaultValue: "OpenCode",
+                       comment: "Display name for the OpenCode integration"),
+                .opencode,
+                isLast: true
+            )
         }
-        if vm.contextScaling {
-            FooterBar {
-                Button(String(localized: "integrations.target_context.apply",
-                              defaultValue: "Apply",
-                              comment: "Apply button for the Claude Code target context size field")) {
-                    Task { await vm.save(.targetContextSize, client: client) }
-                }
-                .buttonStyle(.br(.primary))
-                .disabled(!vm.hasPendingContextSizeChange)
+    }
+
+    private func agentRow(
+        _ name: String, _ agent: IntegrationsScreenVM.Agent, isLast: Bool = false
+    ) -> some View {
+        FreeRow(isLast: isLast) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(name)
+                    .font(.brText(13, weight: .medium))
+                    .foregroundStyle(theme.text)
+                CommandBlock(command: vm.command(for: agent))
             }
         }
     }
 }
 
-// MARK: - Setup command (Claude Code)
+// MARK: - Claude Code without `br launch`
 
-/// Houses both the primary `br launch claude` block and the "Advanced"
-/// env-var recipe that points the real `claude` binary at the local server.
-/// Mirrors `claudeCodeCommand` in `bigrabbit/admin/static/js/dashboard.js`.
-private struct ClaudeSetupCommandSection: View {
+private struct ClaudeDirectSection: View {
     var vm: IntegrationsScreenVM
     @State private var showAdvanced = false
     @Environment(\.brTheme) private var theme
 
     var body: some View {
-        SectionHeader(String(localized: "integrations.section.setup_command",
-                              defaultValue: "Setup Command",
-                              comment: "Section header for the Claude Code setup command block"))
-
-        VStack(alignment: .leading, spacing: 10) {
-            CommandBlock(command: vm.claudeLaunchCommand)
-
-            DisclosureGroup(isExpanded: $showAdvanced) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(vm.claudeMode == "cloud"
-                         ? String(localized: "integrations.setup.advanced.cloud",
-                                  defaultValue: "Resets Anthropic env vars so the real `claude` binary talks to the cloud.",
-                                  comment: "Explanation of the advanced env recipe in cloud mode")
-                         : String(localized: "integrations.setup.advanced.local",
-                                  defaultValue: "Points the real `claude` binary at your local BigRabbit server.",
-                                  comment: "Explanation of the advanced env recipe in local mode"))
-                        .font(.brText(11.5))
-                        .foregroundStyle(theme.textSecondary)
-                    CommandBlock(command: vm.claudeEnvRecipe)
-                }
-                .padding(.top, 6)
-            } label: {
-                Text(String(localized: "integrations.setup.advanced.label",
-                            defaultValue: "Advanced — run `claude` directly",
-                            comment: "Disclosure label revealing the advanced env-var recipe for running claude directly"))
-                    .font(.brText(12, weight: .medium))
+        DisclosureGroup(isExpanded: $showAdvanced) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(String(localized: "integrations.setup.advanced.direct",
+                            defaultValue: "Points the real `claude` binary at this server without `br launch`. It does not set the context size, which `br launch claude` reads from the server.",
+                            comment: "Explanation of the advanced environment recipe for running claude directly"))
+                    .font(.brText(11.5))
                     .foregroundStyle(theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                CommandBlock(command: vm.claudeEnvRecipe)
             }
-            .padding(.horizontal, 4)
+            .padding(.top, 6)
+        } label: {
+            Text(String(localized: "integrations.setup.advanced.label",
+                        defaultValue: "Advanced — run `claude` directly",
+                        comment: "Disclosure label revealing the advanced env-var recipe for running claude directly"))
+                .font(.brText(12, weight: .medium))
+                .foregroundStyle(theme.textSecondary)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 18)
+        .padding(.top, 12)
     }
 }
 
-/// Shared monospaced command block with a copy button. Used by both the
-/// Claude Code section and each per-tool row in OtherIntegrationsSection.
+/// Monospaced command block with a copy button.
 private struct CommandBlock: View {
     let command: String
     var caption: String? = nil
@@ -238,230 +165,6 @@ private struct CommandBlock: View {
             )
             .padding(.top, 4)
             .padding(.trailing, 4)
-        }
-    }
-}
-
-// MARK: - Other integrations
-
-private struct OtherIntegrationsSection: View {
-    @Bindable var vm: IntegrationsScreenVM
-    let client: BRClient
-
-    var body: some View {
-        SectionHeader(
-            String(localized: "integrations.section.other",
-                   defaultValue: "Other Integrations",
-                   comment: "Section header for the additional integrations list"),
-            subtitle: String(localized: "integrations.section.other.sub",
-                             defaultValue: "Default model + launcher command for each named integration",
-                             comment: "Subtitle for the Other Integrations section")
-        )
-
-        ListGroup {
-            IntegrationRow(
-                name: String(localized: "integrations.tool.codex",
-                             defaultValue: "Codex",
-                             comment: "Display name for the Codex integration"),
-                modelBinding: vm.bind($vm.codexModel, save: {
-                    Task { await vm.save(.codexModel, client: client) }
-                }),
-                modelOptions: vm.modelOptions,
-                command: vm.codexCommand,
-                commandLabel: String(localized: "integrations.codex.cli",
-                                     defaultValue: "CLI",
-                                     comment: "Label for the Codex CLI launcher command"),
-                secondaryCommand: vm.codexAppCommand,
-                secondaryCommandLabel: String(localized: "integrations.codex.app",
-                                             defaultValue: "Desktop App",
-                                             comment: "Label for the Codex desktop app launcher command")
-            )
-            IntegrationRow(
-                name: String(localized: "integrations.tool.opencode",
-                             defaultValue: "OpenCode",
-                             comment: "Display name for the OpenCode integration"),
-                modelBinding: vm.bind($vm.opencodeModel, save: {
-                    Task { await vm.save(.opencodeModel, client: client) }
-                }),
-                modelOptions: vm.modelOptions,
-                command: vm.opencodeCommand
-            )
-            IntegrationRow(
-                name: String(localized: "integrations.tool.openclaw",
-                             defaultValue: "OpenClaw",
-                             comment: "Display name for the OpenClaw integration"),
-                modelBinding: vm.bind($vm.openclawModel, save: {
-                    Task { await vm.save(.openclawModel, client: client) }
-                }),
-                modelOptions: vm.modelOptions,
-                command: vm.openclawCommand,
-                profileBinding: vm.bind($vm.openclawToolsProfile, save: {
-                    Task { await vm.save(.openclawToolsProfile, client: client) }
-                }),
-                profileSublabel: String(localized: "integrations.openclaw.profile_sub",
-                                         defaultValue: "Built-in MCP tools the OpenClaw launcher exposes",
-                                         comment: "Sublabel for the OpenClaw tools-profile picker")
-            )
-            IntegrationRow(
-                name: String(localized: "integrations.tool.hermes",
-                             defaultValue: "Hermes Agent",
-                             comment: "Display name for the Hermes Agent integration"),
-                modelBinding: vm.bind($vm.hermesModel, save: {
-                    Task { await vm.save(.hermesModel, client: client) }
-                }),
-                modelOptions: vm.modelOptions,
-                command: vm.hermesCommand
-            )
-            IntegrationRow(
-                name: String(localized: "integrations.tool.pi",
-                             defaultValue: "Pi",
-                             comment: "Display name for the Pi integration"),
-                modelBinding: vm.bind($vm.piModel, save: {
-                    Task { await vm.save(.piModel, client: client) }
-                }),
-                modelOptions: vm.modelOptions,
-                command: vm.piCommand
-            )
-            IntegrationRow(
-                name: String(localized: "integrations.tool.copilot",
-                             defaultValue: "Copilot CLI",
-                             comment: "Display name for the Copilot CLI integration"),
-                modelBinding: vm.bind($vm.copilotModel, save: {
-                    Task { await vm.save(.copilotModel, client: client) }
-                }),
-                modelOptions: vm.modelOptions,
-                command: vm.copilotCommand,
-                isLast: true
-            )
-        }
-    }
-}
-
-/// Per-integration FreeRow: name + model picker on the top half, monospaced
-/// launcher command + copy button below. Optional OpenClaw tools-profile
-/// popup folds in under the model picker.
-private struct IntegrationRow: View {
-    let name: String
-    let modelBinding: Binding<String>
-    let modelOptions: [(String, String)]
-    let command: String
-    var commandLabel: String? = nil
-    var secondaryCommand: String? = nil
-    var secondaryCommandLabel: String? = nil
-    var profileBinding: Binding<String>? = nil
-    var profileSublabel: String? = nil
-    var isLast: Bool = false
-
-    @Environment(\.brTheme) private var theme
-
-    var body: some View {
-        FreeRow(isLast: isLast) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    Text(name)
-                        .font(.brText(13, weight: .medium))
-                        .foregroundStyle(theme.text)
-                    Spacer(minLength: 12)
-                    Popup(
-                        selection: modelBinding,
-                        width: .controlMedium,
-                        options: modelOptions
-                    )
-                }
-                if let profileBinding {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(String(localized: "integrations.openclaw.profile_label",
-                                        defaultValue: "Tools profile",
-                                        comment: "Row label for the OpenClaw tools-profile picker"))
-                                .font(.brText(12))
-                                .foregroundStyle(theme.textSecondary)
-                            if let profileSublabel {
-                                Text(profileSublabel)
-                                    .font(.brText(11))
-                                    .foregroundStyle(theme.textTertiary)
-                            }
-                        }
-                        Spacer(minLength: 12)
-                        Popup(
-                            selection: profileBinding,
-                            width: .controlMedium,
-                            options: [
-                                ("minimal",   String(localized: "integrations.openclaw.profile.minimal",
-                                                     defaultValue: "Minimal",
-                                                     comment: "OpenClaw tools profile option: minimal")),
-                                ("coding",    String(localized: "integrations.openclaw.profile.coding",
-                                                     defaultValue: "Coding",
-                                                     comment: "OpenClaw tools profile option: coding")),
-                                ("messaging", String(localized: "integrations.openclaw.profile.messaging",
-                                                     defaultValue: "Messaging",
-                                                     comment: "OpenClaw tools profile option: messaging")),
-                                ("full",      String(localized: "integrations.openclaw.profile.full",
-                                                     defaultValue: "Full",
-                                                     comment: "OpenClaw tools profile option: full")),
-                            ]
-                        )
-                    }
-                }
-                if let secondaryCommand {
-                    VStack(alignment: .leading, spacing: 6) {
-                        CommandBlock(command: command, caption: commandLabel)
-                        CommandBlock(command: secondaryCommand, caption: secondaryCommandLabel)
-                    }
-                } else {
-                    CommandBlock(command: command, caption: commandLabel)
-                }
-            }
-        }
-    }
-}
-
-// MARK: - MCP
-
-/// Path to an MCP server config file consumed by every integration launcher
-/// (Claude Code, OpenClaw, Hermes, …). Lives at the bottom of Integrations
-/// because it's a shared resource — putting it under any one integration
-/// would mislead.
-private struct MCPSection: View {
-    @Bindable var vm: IntegrationsScreenVM
-    let client: BRClient
-
-    var body: some View {
-        SectionHeader(
-            String(localized: "integrations.section.mcp",
-                   defaultValue: "MCP",
-                   comment: "Section header for the MCP config path row"),
-            subtitle: String(localized: "integrations.section.mcp.sub",
-                             defaultValue: "Path to an MCP server config file. Shared across all integration launchers.",
-                             comment: "Subtitle for the MCP section")
-        )
-
-        ListGroup {
-            Row(
-                label: String(localized: "integrations.mcp.config_path",
-                              defaultValue: "Config Path",
-                              comment: "Row label for the MCP config path input"),
-                sublabel: String(localized: "integrations.mcp.config_path.sub",
-                                 defaultValue: "Absolute path to an MCP config JSON. Leave blank to disable.",
-                                 comment: "Sublabel describing the MCP config path field"),
-                isLast: true
-            ) {
-                TextInput(
-                    text: $vm.mcpConfigPath,
-                    placeholder: "/path/to/mcp.json",
-                    mono: true,
-                    width: .controlWide
-                )
-            }
-        }
-        FooterBar {
-            Button(String(localized: "integrations.mcp.apply",
-                          defaultValue: "Apply",
-                          comment: "Apply button for the MCP config path")) {
-                Task { await vm.save(.mcpConfig, client: client) }
-            }
-            .buttonStyle(.br(.primary))
-            .disabled(!vm.hasPendingMCPChanges)
         }
     }
 }

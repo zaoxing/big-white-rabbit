@@ -127,7 +127,6 @@ final class WelcomeViewModel: ObservableObject {
     @Published var basePath: String
     @Published var modelDir: String
     @Published var portText: String
-    @Published var apiKey: String = ""
     @Published var lastError: String?
     @Published var isStarting: Bool = false
     @Published var startCompleted: Bool = false
@@ -146,13 +145,11 @@ final class WelcomeViewModel: ObservableObject {
         self.basePath = cfg.basePath.isEmpty ? AppConfig.defaultBasePath() : cfg.basePath
         self.modelDir = cfg.modelDir
         self.portText = String(cfg.port)
-        self.apiKey = cfg.apiKey ?? ""
     }
 
-    /// Single-page validation gate — runs Storage + API-key checks in
-    /// sequence and surfaces the first failure into `lastError`.
+    /// Single-page validation gate — surfaces the first failure into `lastError`.
     func validateSetup() -> Bool {
-        validateStorage() && validateApiKey()
+        validateStorage()
     }
 
     func beginSetup() {
@@ -188,30 +185,6 @@ final class WelcomeViewModel: ObservableObject {
             return false
         }
         _ = port
-        lastError = nil
-        return true
-    }
-
-    func validateApiKey() -> Bool {
-        let key = apiKey.trimmingCharacters(in: .whitespaces)
-        guard key.count >= 4 else {
-            lastError = String(localized: "welcome.error.key_too_short",
-                               defaultValue: "API key must be at least 4 characters.",
-                               comment: "Welcome wizard validation: api key below min length")
-            return false
-        }
-        guard !key.contains(where: { $0.isWhitespace }) else {
-            lastError = String(localized: "welcome.error.key_whitespace",
-                               defaultValue: "API key must not contain whitespace.",
-                               comment: "Welcome wizard validation: api key contains spaces")
-            return false
-        }
-        guard key.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value < 0x7F }) else {
-            lastError = String(localized: "welcome.error.key_non_ascii",
-                               defaultValue: "API key must contain only printable ASCII.",
-                               comment: "Welcome wizard validation: api key has non-printable or non-ASCII chars")
-            return false
-        }
         lastError = nil
         return true
     }
@@ -266,7 +239,6 @@ final class WelcomeViewModel: ObservableObject {
                                comment: "Welcome wizard: port field couldn't be parsed as an integer")
             return false
         }
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespaces)
         let resolvedBase = ((basePath.trimmingCharacters(in: .whitespaces)
                              as NSString).expandingTildeInPath as NSString)
             .standardizingPath
@@ -285,7 +257,6 @@ final class WelcomeViewModel: ObservableObject {
         // hf_endpoint is set later from Downloads → "HF Mirror" — we don't
         // touch the existing value here so a returning user's mirror choice
         // survives a re-entry into the wizard.
-        config.apiKey = trimmedKey
 
         // Ensure the base directory exists before spawning the server. The
         // Python child creates `<base>/settings.json` on first start; if the
@@ -362,17 +333,11 @@ final class WelcomeViewModel: ObservableObject {
             return false
         }
 
-        // 4. Best-effort post-start fix-ups: setup-api-key (or login if the
-        // server already had one) + hf_endpoint patch. None of these are
-        // fatal on first run — the user can re-do them in Security /
-        // Server screens.
-        // Give the server a beat to bind, then wait until the health-check
+        // 4. Give the server a beat to bind, then wait until the health-check
         // loop has confirmed /health 200 (cap 8s so a hung server doesn't
         // freeze the wizard).
         try? await Task.sleep(for: .milliseconds(500))
         await waitUntilHealthyOrTimeout(proc: proc, timeout: 8)
-
-        _ = await setupServerApiKey(client: services.client, key: trimmedKey)
 
         startCompleted = true
         step = .complete
@@ -396,19 +361,6 @@ final class WelcomeViewModel: ObservableObject {
         return true
     }
 
-    private func setupServerApiKey(client: BRClient, key: String) async -> Bool {
-        // Try setup-api-key (fresh install). When the server already has a
-        // key set, the endpoint returns 400 — we swallow that and let
-        // `BRClient`'s 401 auto-login handle the next authenticated call.
-        // The server is local-only on first run, so we don't need an
-        // explicit login round-trip here.
-        do {
-            _ = try await client.setupApiKey(key, confirm: key)
-            return true
-        } catch {
-            return false
-        }
-    }
 
     private func waitUntilHealthyOrTimeout(proc: ServerProcess, timeout: TimeInterval) async {
         let deadline = Date().addingTimeInterval(timeout)
@@ -523,7 +475,6 @@ private struct WelcomeIntroBody: View {
 
 private struct WelcomeSetupBody: View {
     @ObservedObject var vm: WelcomeViewModel
-    @State private var keyVisible: Bool = false
 
     var body: some View {
         VStack(spacing: 22) {
@@ -535,8 +486,8 @@ private struct WelcomeSetupBody: View {
                             comment: "Heading on the Welcome setup page"))
                     .font(.brDisplay(24, weight: .semibold))
                     .foregroundStyle(WelcomeStyle.text)
-                Text(String(localized: "welcome.intro",
-                            defaultValue: "Choose where models live, pick a port, and create the API key you'll use from apps and the web dashboard.",
+                Text(String(localized: "welcome.intro.folder_and_port",
+                            defaultValue: "Choose where models live and pick the port the server listens on.",
                             comment: "Intro paragraph at the top of the Welcome wizard's setup body"))
                     .font(.brText(13))
                     .foregroundStyle(WelcomeStyle.muted)
@@ -602,47 +553,6 @@ private struct WelcomeSetupBody: View {
                                          comment: "Folder picker trigger button in Welcome wizard"))
                         }
                     }
-
-                    WelcomeDivider()
-
-                    SettingRow(
-                        icon: "key",
-                        title: String(localized: "welcome.api_key.label",
-                                  defaultValue: "API Key",
-                                  comment: "Row label for the primary API key field in Welcome wizard"),
-                        subtitle: String(localized: "welcome.api_key.sub",
-                                         defaultValue: "This key is also your Web Dashboard login password.",
-                                         comment: "Sublabel explaining API key usage")
-                    ) {
-                        HStack(spacing: 0) {
-                            TextInput("welcome.api_key.placeholder", text: $vm.apiKey, placeholder: "sk-br-…", isSecure: !keyVisible, mono: true, width: .controlMedium)
-                            Button {
-                                keyVisible.toggle()
-                            } label: {
-                                Image(systemName: keyVisible ? "eye.slash" : "eye")
-                                    .font(.system(size: 13, weight: .semibold))
-                            }
-                            .disabled(vm.isStarting)
-                            .help(keyVisible
-                                  ? String(localized: "welcome.api_key.hide",
-                                           defaultValue: "Hide key",
-                                           comment: "Tooltip on the eye-slash button that masks the API key field")
-                                  : String(localized: "welcome.api_key.show",
-                                           defaultValue: "Show key",
-                                           comment: "Tooltip on the eye button that unmasks the API key field"))
-
-                            Button {
-                                vm.apiKey = APIKeyGenerator.random()
-                                keyVisible = true
-                            } label: {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                            }
-                            .help(String(localized: "security.api_key.generate",
-                                         defaultValue: "Generate a random key",
-                                         comment: "Tooltip on the API key regenerate button"))
-                        }
-                        .buttonStyle(.br(.plain, size: .small))
-                    }
                 }
                 .background(WelcomeStyle.panel)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -653,7 +563,7 @@ private struct WelcomeSetupBody: View {
 
                 Text(String(localized: "welcome.hint.settings_path",
                             defaultValue: "Settings are stored in ~/.bigrabbit/settings.json.",
-                            comment: "Hint line under the API key section pointing to settings.json"))
+                            comment: "Hint line at the bottom of the Welcome setup page pointing to settings.json"))
                     .font(.brText(11))
                     .foregroundStyle(WelcomeStyle.faint)
                     .frame(maxWidth: .infinity, alignment: .center)

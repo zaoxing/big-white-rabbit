@@ -3,13 +3,8 @@ import SwiftUI
 @MainActor
 @Observable
 final class StatusScreenVM {
-    var scope: String = "session"
     var stats: StatsDTO?
     var lastError: String?
-    /// Loaded once on appear from `scheduler.max_concurrent_requests`.
-    /// 8 is the server's default — used as the divisor before settings load
-    /// so the % column doesn't read 0/0 on first paint.
-    var maxConcurrent: Int = 8
     var metrics = SystemMetricsPoller()
 
     @ObservationIgnored
@@ -45,34 +40,31 @@ final class StatusScreenVM {
         return formatUptime(s)
     }
 
-    var endpointText: String {
-        guard let s = stats else { return "—" }
-        let host = s.host ?? "127.0.0.1"
-        let port = s.port ?? 1919
-        return "\(host):\(port)"
+    /// `cache_efficiency` arrives as a 0–1 ratio of prompt tokens served
+    /// from cache; the tile shows it as a percentage.
+    nonisolated static func cacheEfficiencyText(_ ratio: Double) -> String {
+        String(format: "%.1f%%", min(1, max(0, ratio)) * 100)
     }
 
-    var gpuUtilizationPercent: Double {
-        let active = Double(stats?.activeModels.totalActiveRequests ?? 0)
-        let cap = Double(max(1, maxConcurrent))
-        return min(100.0, active / cap * 100.0)
+    /// Loaded model weights as a fraction of the budget for them, for the
+    /// Model Memory bar. Zero when the server reports no budget.
+    nonisolated static func modelMemoryProgress(_ memory: StatsDTO.MemoryDTO?) -> Double {
+        guard let memory, memory.budgetBytes > 0 else { return 0 }
+        return min(1, max(0, Double(memory.residentBytes) / Double(memory.budgetBytes)))
     }
 
-    var gpuUtilizationText: String {
-        // Trailing "%" looks better tight against the number; the value
-        // is rounded to int so the row doesn't jitter at 12.499 → 12.500.
-        String(format: "%d%%", Int(gpuUtilizationPercent.rounded()))
+    /// "17.3 / 48.0 GB" in binary units, matching the System RAM row beside
+    /// it; an em dash when the server sent no memory block.
+    nonisolated static func modelMemoryText(_ memory: StatsDTO.MemoryDTO?) -> String {
+        guard let memory else { return "—" }
+        let used = SystemMetricsPoller.formatBytesAsGiB(UInt64(max(0, memory.residentBytes)))
+        let budget = SystemMetricsPoller.formatBytesAsGiB(UInt64(max(0, memory.budgetBytes)))
+        return "\(used) / \(budget) GB"
     }
 
     func start(client: BRClient) async {
         self.client = client
         metrics.start()
-        // Load the scheduler cap once; failing silently is fine — the
-        // default keeps the % column readable until the server responds.
-        if let settings = try? await client.getGlobalSettings(),
-           let max = settings.scheduler?.maxConcurrentRequests {
-            self.maxConcurrent = max
-        }
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -92,48 +84,20 @@ final class StatusScreenVM {
     private func tick() async {
         guard let client else { return }
         do {
-            self.stats = try await client.getStats(scope: scope)
+            self.stats = try await client.getStats()
             self.lastError = nil
         } catch {
             self.lastError = error.brDescription
         }
     }
 
-    /// Clear stats for the currently-displayed scope. Refreshes the tile
-    /// values immediately afterwards so the user sees the zeroed state
-    /// without waiting for the next poll.
+    /// Reset the server's counters. Refreshes the tile values immediately
+    /// afterwards so the user sees the zeroed state without waiting for the
+    /// next poll.
     func clearStats() async {
         guard let client else { return }
         do {
-            if scope == "alltime" {
-                try await client.clearAlltimeStats()
-            } else {
-                try await client.clearStats()
-            }
-            await tick()
-        } catch {
-            self.lastError = error.brDescription
-        }
-    }
-
-    /// Drop all SSD KV cache files (loaded models + direct disk sweep).
-    /// Refreshes stats so the Runtime Cache counters reset to zero.
-    func clearSsdCache() async {
-        guard let client else { return }
-        do {
-            _ = try await client.clearSsdCache()
-            await tick()
-        } catch {
-            self.lastError = error.brDescription
-        }
-    }
-
-    /// Drop the in-memory (hot) KV cache for all loaded models. Subsequent
-    /// requests re-fault from SSD or recompute.
-    func clearHotCache() async {
-        guard let client else { return }
-        do {
-            _ = try await client.clearHotCache()
+            try await client.clearStats()
             await tick()
         } catch {
             self.lastError = error.brDescription

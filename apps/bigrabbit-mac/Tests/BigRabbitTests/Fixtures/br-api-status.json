@@ -9,8 +9,14 @@
    }
   ]
  },
+ "avg_generation_tps": 96.4,
+ "avg_prefill_tps": 812.5,
+ "cache_efficiency": 0.25,
  "loaded": [
   "SmolLM2-360M-Instruct-Q8-mlx"
  ],
- "status": "ok"
+ "status": "ok",
+ "total_cached_tokens": 300,
+ "total_prompt_tokens": 1200,
+ "total_requests": 4
 }

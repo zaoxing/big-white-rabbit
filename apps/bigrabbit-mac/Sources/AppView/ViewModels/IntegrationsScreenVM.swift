@@ -1,66 +1,36 @@
 import SwiftUI
 
+/// Builds the `br launch <agent>` commands the Integrations screen offers to
+/// copy. Nothing here is saved: the server keeps no integration settings, so
+/// the model choice lives only in the command text.
 @MainActor
 @Observable
 final class IntegrationsScreenVM {
-    enum Field: Sendable {
-        case claudeMode, opusModel, sonnetModel, haikuModel, contextScaling, targetContextSize
-        case codexModel, opencodeModel, openclawModel, piModel, openclawToolsProfile
-        case hermesModel, copilotModel
-        case mcpConfig
+    /// The agents `br launch` knows (python/bigrabbit/agents.py, AGENTS).
+    enum Agent: String, CaseIterable, Sendable {
+        case claude, codex, opencode
     }
 
-    // Claude Code
-    var claudeMode: String = "cloud"
-    var opusModel: String = ""
-    var sonnetModel: String = ""
-    var haikuModel: String = ""
-    var contextScaling: Bool = false
-    /// Free-text editor backing for `claude_code.target_context_size`. The
-    /// server stores an `int`; we keep the screen field as a string so the
-    /// user can type/clear without intermediate parse errors and we validate
-    /// on save.
-    var targetContextSizeText: String = "200000"
-    /// Last value persisted to the server. Drives the per-section Apply
-    /// button under Target Context Size — diverges from
-    /// `targetContextSizeText` whenever the user has unsaved edits,
-    /// converges on a successful save. Mirrors `mcpConfigLoaded` below.
-    private(set) var targetContextSizeLoaded: String = "200000"
+    /// The address `br launch` assumes when `--server` is not given.
+    nonisolated static let defaultHost = "127.0.0.1"
+    nonisolated static let defaultPort = 1919
 
-    // Other integrations
-    var codexModel: String = ""
-    var opencodeModel: String = ""
-    var openclawModel: String = ""
-    var piModel: String = ""
-    var openclawToolsProfile: String = "coding"
-    var hermesModel: String = ""
-    var copilotModel: String = ""
-
-    // MCP
-    var mcpConfigPath: String = ""
-    /// Last value persisted to the server. Drives the Apply button's
-    /// enabled state — diverges from `mcpConfigPath` whenever the user
-    /// has unsaved edits, converges on a successful save.
-    private(set) var mcpConfigLoaded: String = ""
-
+    /// Model id passed as `--model`. Empty = leave the flag out, and
+    /// `br launch` uses the first model the server lists.
+    var selectedModel: String = ""
     private(set) var availableModels: [String] = []
     var lastError: String?
 
-    // Server-resolved fields used by the command builders. Populated from
-    // /admin/api/stats so the shell strings reflect whatever host/port/key
-    // the running server actually advertises (instead of the local config,
-    // which can drift after a hot-reload).
-    private(set) var serverHost: String = "127.0.0.1"
-    private(set) var serverPort: Int = 1919
-    private(set) var serverApiKey: String = ""
-    private(set) var cliPrefix: String = "br"
+    /// The app's configured connectable host and port.
+    private(set) var serverHost: String = IntegrationsScreenVM.defaultHost
+    private(set) var serverPort: Int = IntegrationsScreenVM.defaultPort
 
-    /// Popup options: a leading "Select model…" placeholder + every model id.
+    /// Popup options: "Server default" first, then every model id.
     var modelOptions: [(String, String)] {
         var out: [(String, String)] = [
-            ("", String(localized: "integrations.model.select_placeholder",
-                        defaultValue: "Select model…",
-                        comment: "Placeholder option shown at the top of every per-integration model picker"))
+            ("", String(localized: "integrations.model.server_default",
+                        defaultValue: "Server default",
+                        comment: "First option of the Integrations model picker: no --model flag, the server's first model is used"))
         ]
         for id in availableModels {
             out.append((id, id))
@@ -68,123 +38,34 @@ final class IntegrationsScreenVM {
         return out
     }
 
-    /// Composed `br launch claude` command. Claude tier selections are
-    /// persisted in settings, so the launcher reads them without extra flags.
-    var claudeLaunchCommand: String {
-        "\(cliCommandPrefix) launch claude"
+    func command(for agent: Agent) -> String {
+        Self.launchCommand(agent: agent, host: serverHost, port: serverPort, model: selectedModel)
     }
 
-    /// Env-var recipe that runs the real `claude` binary directly. Mirrors
-    /// `claudeCodeCommand` in dashboard.js — cloud form unsets the Anthropic
-    /// vars, local form sets them to point at the BigRabbit server.
+    /// Environment that runs the real `claude` binary against the local
+    /// server without `br launch`. Mirrors `_claude` in agents.py: the token
+    /// is the literal `br` (the server checks none), every model tier names
+    /// the one model, and cloud keys are dropped so the session cannot go to
+    /// the cloud silently.
     var claudeEnvRecipe: String {
-        if claudeMode == "cloud" {
-            return "env -u ANTHROPIC_BASE_URL -u ANTHROPIC_AUTH_TOKEN "
-                 + "-u ANTHROPIC_DEFAULT_OPUS_MODEL -u ANTHROPIC_DEFAULT_SONNET_MODEL "
-                 + "-u ANTHROPIC_DEFAULT_HAIKU_MODEL -u API_TIMEOUT_MS "
-                 + "-u CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC claude"
-        }
-        let opus   = opusModel.isEmpty   ? "select-a-model" : opusModel
-        let sonnet = sonnetModel.isEmpty ? "select-a-model" : sonnetModel
-        let haiku  = haikuModel.isEmpty  ? "select-a-model" : haikuModel
-        var parts: [String] = []
-        parts.append(Self.shellEnvAssign("ANTHROPIC_BASE_URL",
-                                         "http://\(formatDisplayHost(serverHost)):\(serverPort)"))
-        if !serverApiKey.isEmpty {
-            parts.append(Self.shellEnvAssign("ANTHROPIC_AUTH_TOKEN", serverApiKey))
-        }
-        parts.append(Self.shellEnvAssign("ANTHROPIC_DEFAULT_OPUS_MODEL",   opus))
-        parts.append(Self.shellEnvAssign("ANTHROPIC_DEFAULT_SONNET_MODEL", sonnet))
-        parts.append(Self.shellEnvAssign("ANTHROPIC_DEFAULT_HAIKU_MODEL",  haiku))
-        parts.append("API_TIMEOUT_MS=3000000")
-        parts.append("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
-        // Deny LSP: its schema joins the tools array mid-session and
-        // re-prefills the whole conversation on a caching server (#2349).
-        parts.append("claude --disallowedTools LSP")
-        return parts.joined(separator: " ")
-    }
-
-    var codexCommand: String    { "\(cliCommandPrefix) launch codex" }
-    var codexAppCommand: String { "\(cliCommandPrefix) launch codex_app" }
-    var opencodeCommand: String { "\(cliCommandPrefix) launch opencode" }
-    var openclawCommand: String {
-        let profile = openclawToolsProfile.isEmpty ? "coding" : openclawToolsProfile
-        return "\(cliCommandPrefix) launch openclaw --tools-profile \(profile)"
-    }
-    var hermesCommand: String   { "\(cliCommandPrefix) launch hermes" }
-    var piCommand: String       { "\(cliCommandPrefix) launch pi" }
-    var copilotCommand: String  { "\(cliCommandPrefix) launch copilot" }
-
-    var hasPendingMCPChanges: Bool {
-        mcpConfigPath.trimmingCharacters(in: .whitespaces) != mcpConfigLoaded
-    }
-
-    /// True when the Target Context Size draft diverges from the saved
-    /// baseline. The per-section Apply button under that field uses this
-    /// to gate its `disabled` state.
-    var hasPendingContextSizeChange: Bool {
-        targetContextSizeText.trimmingCharacters(in: .whitespaces) != targetContextSizeLoaded
-    }
-
-    func bind<T: Equatable>(
-        _ binding: Binding<T>,
-        save: @escaping () -> Void
-    ) -> Binding<T> {
-        Binding(
-            get: { binding.wrappedValue },
-            set: { newValue in
-                let changed = binding.wrappedValue != newValue
-                binding.wrappedValue = newValue
-                if changed { save() }
-            }
+        Self.claudeEnvRecipe(
+            host: serverHost,
+            port: serverPort,
+            model: selectedModel.isEmpty ? (availableModels.first ?? "") : selectedModel
         )
+    }
+
+    func setEndpoint(host: String, port: Int) {
+        serverHost = host
+        serverPort = port
     }
 
     func load(client: BRClient) async {
         do {
-            // Settings
-            let settings = try await client.getGlobalSettings()
-            if let cc = settings.claudeCode {
-                self.claudeMode      = cc.mode ?? "cloud"
-                self.opusModel       = cc.opusModel ?? ""
-                self.sonnetModel     = cc.sonnetModel ?? ""
-                self.haikuModel      = cc.haikuModel ?? ""
-                self.contextScaling  = cc.contextScalingEnabled ?? false
-                if let target = cc.targetContextSize {
-                    let s = String(target)
-                    self.targetContextSizeText = s
-                    self.targetContextSizeLoaded = s
-                }
-            }
-            if let it = settings.integrations {
-                self.codexModel           = it.codexModel ?? ""
-                self.opencodeModel        = it.opencodeModel ?? ""
-                self.openclawModel        = it.openclawModel ?? ""
-                self.piModel              = it.piModel ?? ""
-                self.openclawToolsProfile = it.openclawToolsProfile ?? "coding"
-                self.hermesModel          = it.hermesModel ?? ""
-                self.copilotModel         = it.copilotModel ?? ""
-            }
-            if let mcp = settings.mcp {
-                let path = mcp.configPath ?? ""
-                self.mcpConfigPath = path
-                self.mcpConfigLoaded = path
-            }
-
-            // Available models
             let models = try await client.listModels().models
-            self.availableModels = models.map { $0.id }
-
-            // Stats — host/port/api_key/cli_prefix for the command builders.
-            // Failure here is non-fatal: the screen still works against the
-            // default `br` prefix and 127.0.0.1:1919.
-            if let stats = try? await client.getStats() {
-                if let host = stats.host, !host.isEmpty { self.serverHost = host }
-                if let port = stats.port               { self.serverPort = port }
-                self.serverApiKey = stats.apiKey ?? ""
-                if let prefix = stats.cliPrefix, !prefix.isEmpty {
-                    self.cliPrefix = prefix
-                }
+            self.availableModels = models.filter { $0.virtual != true }.map(\.id)
+            if !availableModels.contains(selectedModel) {
+                selectedModel = ""
             }
             self.lastError = nil
         } catch {
@@ -192,72 +73,51 @@ final class IntegrationsScreenVM {
         }
     }
 
-    func save(_ field: Field, client: BRClient) async {
-        var patch = GlobalSettingsPatch()
-        switch field {
-        case .claudeMode:           patch.claudeCodeMode = claudeMode
-        case .opusModel:            patch.claudeCodeOpusModel = opusModel
-        case .sonnetModel:          patch.claudeCodeSonnetModel = sonnetModel
-        case .haikuModel:           patch.claudeCodeHaikuModel = haikuModel
-        case .contextScaling:       patch.claudeCodeContextScalingEnabled = contextScaling
-        case .targetContextSize:
-            let trimmed = targetContextSizeText.trimmingCharacters(in: .whitespaces)
-            guard let n = Int(trimmed), n > 0 else {
-                self.lastError = String(localized: "integrations.error.target_context_invalid",
-                                        defaultValue: "Target context size must be a positive integer.",
-                                        comment: "Integrations screen error when the target context size input is invalid")
-                return
-            }
-            patch.claudeCodeTargetContextSize = n
-        case .codexModel:           patch.integrationsCodexModel = codexModel
-        case .opencodeModel:        patch.integrationsOpencodeModel = opencodeModel
-        case .openclawModel:        patch.integrationsOpenclawModel = openclawModel
-        case .piModel:              patch.integrationsPiModel = piModel
-        case .openclawToolsProfile: patch.integrationsOpenclawToolsProfile = openclawToolsProfile
-        case .hermesModel:          patch.integrationsHermesModel = hermesModel
-        case .copilotModel:         patch.integrationsCopilotModel = copilotModel
-        case .mcpConfig:
-            patch.mcpConfig = mcpConfigPath.trimmingCharacters(in: .whitespaces)
+    // MARK: - Command builders (pure)
+
+    /// `br launch <agent>`, with `--server` only when the server is not at
+    /// the CLI's default address and `--model` only when one is chosen.
+    nonisolated static func launchCommand(
+        agent: Agent, host: String, port: Int, model: String
+    ) -> String {
+        var parts = ["br", "launch", agent.rawValue]
+        if host != defaultHost || port != defaultPort {
+            parts += ["--server", serverOrigin(host: host, port: port)]
         }
-        do {
-            _ = try await client.updateGlobalSettings(patch)
-            self.lastError = nil
-            switch field {
-            case .mcpConfig:
-                self.mcpConfigLoaded = mcpConfigPath.trimmingCharacters(in: .whitespaces)
-            case .targetContextSize:
-                self.targetContextSizeLoaded = targetContextSizeText.trimmingCharacters(in: .whitespaces)
-            default:
-                break
-            }
-        } catch {
-            self.lastError = error.brDescription
+        if !model.isEmpty {
+            parts += ["--model", shellQuote(model)]
         }
+        return parts.joined(separator: " ")
     }
 
-    // MARK: - Shell helpers
-
-    private var cliCommandPrefix: String {
-        cliPrefix == "br" ? cliPrefix : Self.shellQuote(cliPrefix)
+    nonisolated static func claudeEnvRecipe(host: String, port: Int, model: String) -> String {
+        let model = model.isEmpty ? "MODEL_ID" : model
+        var parts = ["env", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_OAUTH_TOKEN"]
+        parts.append("ANTHROPIC_BASE_URL=\(shellQuote(serverOrigin(host: host, port: port)))")
+        parts.append("ANTHROPIC_AUTH_TOKEN=br")
+        for name in ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+                     "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+                     "CLAUDE_CODE_SUBAGENT_MODEL"] {
+            parts.append("\(name)=\(shellQuote(model))")
+        }
+        parts.append("CLAUDE_CODE_ATTRIBUTION_HEADER=0")
+        parts.append("claude")
+        return parts.joined(separator: " ")
     }
 
-    /// POSIX single-quote escape — mirrors `shellQuote` in dashboard.js so
-    /// the rendered command can be copy-pasted into bash/zsh as-is.
-    private static func shellQuote(_ value: String) -> String {
-        if value.isEmpty { return "''" }
+    /// `http://host:port`, with an IPv6 host in brackets.
+    nonisolated static func serverOrigin(host: String, port: Int) -> String {
+        AppConfig.httpURL(host: host, port: port)?.absoluteString ?? "http://\(host):\(port)"
+    }
+
+    /// Leaves plain words alone and single-quotes anything else, so the
+    /// command can be pasted into bash or zsh as it is.
+    nonisolated static func shellQuote(_ value: String) -> String {
+        let safe = CharacterSet(charactersIn:
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-")
+        if !value.isEmpty, value.unicodeScalars.allSatisfy(safe.contains) {
+            return value
+        }
         return "'" + value.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
-    }
-
-    private static func shellEnvAssign(_ name: String, _ value: String) -> String {
-        "\(name)=\(shellQuote(value))"
-    }
-
-    /// Wrap an IPv6 host in brackets so the URL parses. IPv4 / hostnames
-    /// pass through unchanged.
-    private func formatDisplayHost(_ host: String) -> String {
-        let unwrapped = host.hasPrefix("[") && host.hasSuffix("]")
-            ? String(host.dropFirst().dropLast())
-            : host
-        return unwrapped.contains(":") ? "[\(unwrapped)]" : unwrapped
     }
 }

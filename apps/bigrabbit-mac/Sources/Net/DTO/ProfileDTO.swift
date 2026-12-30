@@ -1,11 +1,8 @@
-// PR 8 — Profiles + Templates DTO surface.
+// Profiles DTO surface.
 //
-// ModelSettingsScreen's Profiles tab calls /admin/api/models/{id}/profiles
-// (per-model bundles) and /admin/api/profile-templates (globally shared
-// universal-field bundles). The settings dict carried inside each is a free-
-// form bag that mirrors `ModelSettings`; for now we keep it as a typed
-// `[String: AnyCodable]` so we don't have to round-trip every setting field
-// in screen-state. Apply / save flows write to /api/models/{id}/settings.
+// ModelSettingsScreen works on /admin/api/models/{id}/profiles (per-model
+// bundles). The settings dict inside a profile is a free-form bag, kept as
+// `[String: AnyCodable]` so keys this app does not edit round-trip unchanged.
 
 import Foundation
 
@@ -13,14 +10,11 @@ struct ProfileListResponse: Codable, Sendable {
     let profiles: [ProfileDTO]
 }
 
-/// Three logical scopes the editor's chip groups split profiles into. The
-/// distinction is purely client-side: built-in templates render as Preset
-/// (read-only), user templates render as Global (editable, cross-model),
-/// and per-model profiles render as Model (editable, this-model-only).
-/// The server stores them in just two collections — `profile-templates`
-/// (with an `is_builtin` flag) and `models/{id}/profiles`.
+/// The two chip groups on the Profiles tab. Purely client-side: presets
+/// come from the preset file bundled with the app (read-only starting
+/// points), model profiles from `models/{id}/profiles`.
 enum ProfileScope: String, Hashable, CaseIterable, Sendable {
-    case preset, global, model
+    case preset, model
 }
 
 struct ProfileDTO: Codable, Equatable, Sendable, Identifiable {
@@ -47,23 +41,13 @@ struct ProfileDTO: Codable, Equatable, Sendable, Identifiable {
     /// sent on per-model profile responses only.
     let modelId: String?
     /// Server-derived: true when the profile overrides engine-construction
-    /// fields, which the exposed-model overlay ignores. Drives the warning
-    /// under the expose toggle — the server owns the field classification,
-    /// so the client never mirrors the list.
+    /// fields, which the exposed-model overlay ignores. The server owns the
+    /// field classification, so the client never mirrors the list.
     let hasEngineFields: Bool?
-    /// Free-form. We re-shape on apply via `applyProfile()`, not by reading
-    /// every setting individually.
+    /// Free-form; see `ProfileSettingsKey` for the keys the editor reads.
     let settings: [String: AnyCodable]?
 
     var id: String { name }
-
-    /// Splits a template list into preset/global by `isBuiltin`. Defaults
-    /// to Global for legacy server responses where the field is missing —
-    /// the server is the source of truth for builtin status, so an absent
-    /// flag means "the server didn't say built-in, therefore user-managed".
-    var templateScope: ProfileScope {
-        (isBuiltin == true) ? .preset : .global
-    }
 }
 
 struct CreateProfileRequest: Encodable, Sendable {
@@ -104,11 +88,6 @@ struct CreateProfileRequest: Encodable, Sendable {
 
 struct CreateProfileResponse: Decodable, Sendable {
     let profile: ProfileDTO
-}
-
-struct ApplyProfileResponse: Decodable, Sendable {
-    let modelId: String
-    let settings: [String: AnyCodable]
 }
 
 /// Body for PUT /admin/api/models/{id}/profiles/{name}. Mirrors the Python
@@ -160,58 +139,9 @@ struct UpdateProfileResponse: Decodable, Sendable {
     let profile: ProfileDTO
 }
 
-/// Body for PUT /admin/api/profile-templates/{name}. Same merge semantics
-/// as `UpdateProfileRequest`.
-struct UpdateTemplateRequest: Encodable, Sendable {
-    let newName: String?
-    let displayName: String?
-    let description: String?
-    let settings: [String: AnyCodable]?
-
-    enum CodingKeys: String, CodingKey {
-        case newName = "new_name"
-        case displayName = "display_name"
-        case description
-        case settings
-    }
-
-    init(
-        newName: String? = nil,
-        displayName: String? = nil,
-        description: String? = nil,
-        settings: [String: AnyCodable]? = nil
-    ) {
-        self.newName = newName
-        self.displayName = displayName
-        self.description = description
-        self.settings = settings
-    }
-}
-
-struct UpdateTemplateResponse: Decodable, Sendable {
-    let template: ProfileDTO
-}
-
 struct DeleteResponse: Decodable, Sendable {
     let deleted: Bool
     let name: String?
-}
-
-// MARK: - Templates
-
-struct TemplateListResponse: Codable, Sendable {
-    let templates: [ProfileDTO]
-}
-
-struct CreateTemplateRequest: Encodable, Sendable {
-    let name: String
-    let displayName: String
-    let description: String?
-    let settings: [String: AnyCodable]?
-}
-
-struct CreateTemplateResponse: Decodable, Sendable {
-    let template: ProfileDTO
 }
 
 // MARK: - AnyCodable bridge

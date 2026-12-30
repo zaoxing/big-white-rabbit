@@ -64,20 +64,6 @@ final class ModelsScreenVM {
         }
     }
 
-    func setFavorite(id: String, favorite: Bool, client: BRClient) {
-        Task { [weak self] in
-            do {
-                var patch = ModelSettingsPatch()
-                patch.isFavorite = favorite
-                _ = try await client.updateModelSettings(id: id, patch: patch)
-                await self?.refresh()
-            } catch {
-                guard let self else { return }
-                self.lastError = error.brDescription
-            }
-        }
-    }
-
     func remove(id: String, client: BRClient) {
         pendingRemoveID = nil
         deletingID = id

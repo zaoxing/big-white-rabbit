@@ -24,11 +24,6 @@ final class AppServices: NSObject {
     /// imperatively navigate the user (e.g. the Profiles tab's
     /// "Edit on Server →" link) without prop-drilling a `Binding<AppSection>`.
     var requestedSection: AppSection?
-    /// Pair with `requestedSection` to scroll the Server screen to a
-    /// specific section after the deep-link lands. ContentScaffold's
-    /// `ScrollViewReader` observes this, scrolls, then nils it. Extend the
-    /// enum as more deep links land.
-    var requestedServerAnchor: ServerAnchor?
 
     let client: BRClient
     let updates: UpdateController
@@ -45,7 +40,6 @@ final class AppServices: NSObject {
     /// form. The HTML admin panel got this for free via Alpine's
     /// app-scoped store; SwiftUI needs the lifetime promoted manually.
     let throughputBench = ThroughputBenchScreenVM()
-    let accuracyBench   = AccuracyBenchScreenVM()
     let contextBench    = ContextBenchScreenVM()
 
     @ObservationIgnored
@@ -102,12 +96,13 @@ final class AppServices: NSObject {
         client.configure(host: next.host, port: next.port, apiKey: next.apiKey)
     }
 
-    func setAutoStartOnLaunch(_ enabled: Bool, persist: Bool = true) throws {
+    /// Always written to settings.json: the app reads the flag from there at
+    /// launch, and the server neither stores nor reports it, so a value held
+    /// only in memory would be gone (and read back as "on") next time.
+    func setAutoStartOnLaunch(_ enabled: Bool) throws {
         var updated = config
         updated.autoStartOnLaunch = enabled
-        if persist {
-            try updated.save()
-        }
+        try updated.save()
         self.config = updated
     }
 
@@ -395,14 +390,15 @@ final class AppServices: NSObject {
         }
     }
 
-    /// Apply an API-validated endpoint while live, or persist it for the next start.
+    /// Change the listen address and/or port. The new endpoint is saved to
+    /// settings.json in every state, because `ServerProcess.start()` re-reads
+    /// that file and would otherwise come back on the old one. A live server
+    /// is then restarted on it; a stopped one stays stopped.
     func applyServerEndpoint(host: String? = nil, port: Int? = nil) async throws {
         let wasOffline = canSaveSettingsOffline
         let resolvedBindAddress = host ?? config.bindAddress
         let resolvedPort = port ?? config.port
-        if wasOffline {
-            try AppConfig.saveServerEndpoint(basePath: config.basePath, host: host, port: port)
-        }
+        try AppConfig.saveServerEndpoint(basePath: config.basePath, host: host, port: port)
         if let server {
             await server.stop()
             try server.reconfigure(bindAddress: resolvedBindAddress, port: resolvedPort)
@@ -417,12 +413,4 @@ final class AppServices: NSObject {
     deinit {
         NotificationCenter.default.removeObserver(self)
     }
-}
-
-/// Scroll anchors inside the Server screen that other screens can deep
-/// link to via `AppServices.requestedServerAnchor`. The raw value is the
-/// `.id(_:)` attached to the corresponding `SectionHeader`.
-enum ServerAnchor: String, Sendable {
-    case defaultProfile = "server.defaultProfile"
-    case usageHistory = "server.usageHistory"
 }

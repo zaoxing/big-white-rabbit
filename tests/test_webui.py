@@ -462,6 +462,21 @@ def test_api_status_is_served_at_the_root(client):
     assert "active_models" in r.json()
 
 
+def test_api_status_carries_the_serving_figures_the_menubar_shows():
+    """Requests, tokens and average speeds: without them every menubar tile read "—"."""
+    class Counters:
+        def snapshot(self):
+            return {"total_requests": 3, "total_prompt_tokens": 40, "total_cached_tokens": 10,
+                    "cache_efficiency": 0.25, "avg_prefill_tps": 400.0, "avg_generation_tps": 60.0,
+                    "uptime_seconds": 1.0}
+
+    app = FastAPI()
+    mount(app, _StubEngine(), "test-model", stats=Counters())
+    body = TestClient(app).get("/api/status").json()
+    assert (body["total_requests"], body["avg_generation_tps"], body["cache_efficiency"]) == (3, 60.0, 0.25)
+    assert "uptime_seconds" not in body and "active_models" in body
+
+
 # -- the macOS app's decode contract -----------------------------------------
 #
 # Swift's Decodable fails the WHOLE value on one missing non-optional key, so

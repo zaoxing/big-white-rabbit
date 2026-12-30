@@ -59,6 +59,9 @@ struct AppConfig: Sendable, Equatable, Codable {
     /// is supposed to start in the configuration the user selected, and
     /// picking a 17 GiB model on their behalf is not that.
     var preloadModel: String?
+    /// Request monitoring and tool-call review (SAFETY.md). A launch option of
+    /// the server (`--safety on`), like `preloadModel`; off unless chosen.
+    var safetyEnabled: Bool = false
 
     init(
         bindAddress: String,
@@ -327,6 +330,7 @@ struct AppConfig: Sendable, Equatable, Codable {
             if let hf = slice.hfEndpoint { c.hfEndpoint = hf }
             // Empty string means "load nothing", which is the default; keep
             // it as nil in memory so callers have one way to spell "unset".
+            if let safety = slice.safetyEnabled { c.safetyEnabled = safety }
             if let preload = slice.preloadModel {
                 c.preloadModel = preload.isEmpty ? nil : preload
             }
@@ -369,6 +373,7 @@ struct AppConfig: Sendable, Equatable, Codable {
         // nothing", and dropping the key would let a stale value reappear
         // from whatever the file held before.
         server["preload_model"] = preloadModel ?? ""
+        server["safety"] = safetyEnabled
         json["server"] = server
 
         var auth = (json["auth"] as? [String: Any]) ?? [:]
@@ -432,6 +437,7 @@ struct AppConfig: Sendable, Equatable, Codable {
         var modelDir: String?
         var hfEndpoint: String?
         var preloadModel: String?
+        var safetyEnabled: Bool?
     }
 
     static func readSettingsForTests(basePath: String) throws -> ServerSettingsSlice {
@@ -461,7 +467,8 @@ struct AppConfig: Sendable, Equatable, Codable {
             modelDirs: model?["model_dirs"] as? [String],
             modelDir: model?["model_dir"] as? String,
             hfEndpoint: hf?["endpoint"] as? String,
-            preloadModel: server?["preload_model"] as? String
+            preloadModel: server?["preload_model"] as? String,
+            safetyEnabled: server?["safety"] as? Bool
         )
     }
 }

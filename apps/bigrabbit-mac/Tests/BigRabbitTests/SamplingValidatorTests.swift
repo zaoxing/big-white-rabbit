@@ -53,23 +53,6 @@ final class SamplingValidatorTests: XCTestCase {
         XCTAssertThrowsError(try SamplingValidator.topP("-0.1").get())
     }
 
-    // MARK: - Min P (0 ≤ p ≤ 1)
-
-    func testMinPAcceptsZero() throws {
-        // 0 is the documented "disabled" value for min-p.
-        XCTAssertEqual(try SamplingValidator.minP("0").get(), 0)
-        XCTAssertEqual(try SamplingValidator.minP("0.05").get(), 0.05)
-        XCTAssertEqual(try SamplingValidator.minP("1").get(), 1)
-    }
-
-    func testMinPRejectsAboveOne() {
-        XCTAssertThrowsError(try SamplingValidator.minP("1.5").get())
-    }
-
-    func testMinPRejectsNegative() {
-        XCTAssertThrowsError(try SamplingValidator.minP("-0.01").get())
-    }
-
     // MARK: - Top K (Z+)
 
     func testTopKEmptyIsNil() throws {
@@ -98,31 +81,23 @@ final class SamplingValidatorTests: XCTestCase {
         XCTAssertThrowsError(try SamplingValidator.topK("twenty").get())
     }
 
-    // MARK: - Penalty (-2 to 2)
+    // MARK: - Max Tokens (Z+)
 
-    func testPenaltyEmptyIsNil() throws {
-        XCTAssertNil(try SamplingValidator.penalty("", name: "Repetition Penalty").get())
+    func testMaxTokensEmptyIsNil() throws {
+        XCTAssertNil(try SamplingValidator.maxTokens("").get())
+        XCTAssertNil(try SamplingValidator.maxTokens("  ").get())
     }
 
-    func testPenaltyAcceptsBoundaries() throws {
-        XCTAssertEqual(try SamplingValidator.penalty("-2", name: "Repetition Penalty").get(), -2)
-        XCTAssertEqual(try SamplingValidator.penalty("0", name: "Repetition Penalty").get(), 0)
-        XCTAssertEqual(try SamplingValidator.penalty("2", name: "Repetition Penalty").get(), 2)
-        XCTAssertEqual(try SamplingValidator.penalty("1.0", name: "Presence Penalty").get(), 1.0)
+    func testMaxTokensAcceptsPositive() throws {
+        XCTAssertEqual(try SamplingValidator.maxTokens("1").get(), 1)
+        XCTAssertEqual(try SamplingValidator.maxTokens("4096").get(), 4096)
     }
 
-    func testPenaltyRejectsOutOfRange() {
-        XCTAssertThrowsError(try SamplingValidator.penalty("-2.01", name: "Repetition Penalty").get())
-        XCTAssertThrowsError(try SamplingValidator.penalty("2.01", name: "Presence Penalty").get())
-    }
-
-    func testPenaltyMessageMentionsFieldName() {
-        // The UI surfaces this string verbatim — keep the field name in the message
-        // so the user knows which row to fix.
-        if case .failure(let err) = SamplingValidator.penalty("9", name: "Repetition Penalty") {
-            XCTAssertTrue(err.message.contains("Repetition Penalty"), "message was: \(err.message)")
-        } else {
-            XCTFail("expected failure")
-        }
+    func testMaxTokensRejectsNonPositiveAndNonInteger() {
+        // The server refuses a generation cap below 1.
+        XCTAssertThrowsError(try SamplingValidator.maxTokens("0").get())
+        XCTAssertThrowsError(try SamplingValidator.maxTokens("-5").get())
+        XCTAssertThrowsError(try SamplingValidator.maxTokens("1.5").get())
+        XCTAssertThrowsError(try SamplingValidator.maxTokens("many").get())
     }
 }

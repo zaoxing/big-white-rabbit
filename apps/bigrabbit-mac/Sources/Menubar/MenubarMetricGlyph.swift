@@ -1,5 +1,5 @@
 // Compact menubar readout for a metric status item: a vertical three-letter
-// tag (LIV / AVG / ALL) followed by two aligned rows, "P: <prompt tok/s>"
+// tag (AVG) followed by two aligned rows, "P: <prompt tok/s>"
 // stacked over "T: <generation tok/s>". The readout is rasterized into an
 // NSImage because a status-item button only renders bitmap content reliably,
 // and every image assignment forces the menubar to re-composite the item —
@@ -79,7 +79,7 @@ enum MenubarMetricGlyph {
         return TagColumn(characters: characters, attributes: attributes, width: width)
     }
 
-    // MARK: - Two-line readout (LIV / AVG / ALL)
+    // MARK: - Two-line readout (AVG)
 
     static func image(
         tag: String,

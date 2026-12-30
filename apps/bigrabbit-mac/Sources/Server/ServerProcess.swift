@@ -130,6 +130,8 @@ final class ServerProcess: @unchecked Sendable {
     /// settings.json at `start()` like host/port/modelDir, so it is whatever
     /// the user last selected rather than whatever this object was built with.
     private(set) var preloadModel: String?
+    /// `--safety on`: read from settings.json at `start()`, like the rest.
+    private(set) var safetyEnabled: Bool = false
     private let runtime: PythonRuntime
     private var resolver: PortConflictResolver
 
@@ -140,7 +142,8 @@ final class ServerProcess: @unchecked Sendable {
     /// uvicorn.
     enum ReconfigureError: Error { case serverIsLive }
     func reconfigure(bindAddress: String? = nil, port: Int? = nil, basePath: URL? = nil,
-                     modelDir: String? = nil, preloadModel: String?? = nil) throws {
+                     modelDir: String? = nil, preloadModel: String?? = nil,
+                     safetyEnabled: Bool? = nil) throws {
         switch state {
         case .running, .starting, .stopping, .unresponsive:
             throw ReconfigureError.serverIsLive
@@ -155,6 +158,7 @@ final class ServerProcess: @unchecked Sendable {
         // one means "the user selected no startup model". Collapsing them
         // would make clearing the selection impossible.
         if let preloadModel { self.preloadModel = preloadModel }
+        if let safetyEnabled { self.safetyEnabled = safetyEnabled }
         self.resolver = PortConflictResolver(host: self.host, port: self.port)
     }
 
@@ -238,7 +242,8 @@ final class ServerProcess: @unchecked Sendable {
             ?? AppConfig.defaultModelDir(forBasePath: basePath.path)
         let nextPreload = saved.preloadModel.flatMap { $0.isEmpty ? nil : $0 }
         try reconfigure(bindAddress: nextHost, port: nextPort, modelDir: nextModelDir,
-                        preloadModel: .some(nextPreload))
+                        preloadModel: .some(nextPreload),
+                        safetyEnabled: saved.safetyEnabled ?? false)
 
         // Sync probe — fast enough on local connect refused.
         if resolver.isPortInUseSync() {
@@ -552,6 +557,12 @@ final class ServerProcess: @unchecked Sendable {
         // configuration anyone selected.
         if let preloadModel, !preloadModel.isEmpty {
             args += ["--preload", preloadModel]
+        }
+        // Over a model directory `--safety on` reviews the models that have
+        // bundled probes and leaves the others unreviewed (GET /v1/safety/status
+        // says which), so it never stops the server from starting.
+        if safetyEnabled {
+            args += ["--safety", "on"]
         }
         return args
     }

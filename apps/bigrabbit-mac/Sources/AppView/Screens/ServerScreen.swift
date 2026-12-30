@@ -1,11 +1,10 @@
-// PR 7 — real Server screen. ServerHero shows live ServerProcess.State and
-// drives Start / Stop / Restart through AppServices. Network + Logging rows
-// read/write `/admin/api/global-settings`.
+// Server screen. ServerHero shows live ServerProcess.State and drives
+// Start / Stop / Restart through AppServices.
 //
-// Scope vs design: rows whose backing field doesn't exist server-side yet
-// (CORS, HTTPS, Request Timeout, Telemetry, GPU memory, KV-cache quant) are
-// deferred until those settings are added to GlobalSettingsRequest. We keep
-// the shipped surface honest: every row in this screen is fully wired.
+// Every row here is backed by something that takes effect. Listen Address,
+// Port, the startup rows and Storage are launch configuration: they are
+// saved to settings.json and applied by (re)starting the server process.
+// Log Level is the one setting the running server applies over HTTP.
 
 import SwiftUI
 import AppKit
@@ -62,19 +61,6 @@ struct ServerScreen: View {
                                   comment: "Section heading for the API endpoints list"))
             APIEndpointsList(host: vm.effectiveHost, port: vm.effectivePort)
 
-            SectionHeader(
-                String(localized: "server.section.default_profile",
-                       defaultValue: "Default Profile",
-                       comment: "Section heading for the default sampling profile editor"),
-                subtitle: String(localized: "server.section.default_profile.sub",
-                                 defaultValue: "Fallback values used when a model has no profile, or when a profile leaves a field empty",
-                                 comment: "Subtitle for the Default Profile section")
-            )
-            // Deep-link target for the per-model Profiles tab's "Edit on
-            // Server →" link (see AppServices.ServerAnchor.defaultProfile).
-            .id(ServerAnchor.defaultProfile.rawValue)
-            ServerDefaultProfileEditor(vm: vm)
-
             SectionHeader(String(localized: "server.section.startup",
                                   defaultValue: "Server Startup",
                                   comment: "Section heading for server startup behavior settings"))
@@ -126,6 +112,9 @@ struct ServerScreen: View {
                 Row(label: String(localized: "server.row.log_level",
                                   defaultValue: "Log Level",
                                   comment: "Row label for the log level picker"),
+                    sublabel: String(localized: "server.row.log_level.sub",
+                                     defaultValue: "Applies to the running server and returns to the default when it restarts.",
+                                     comment: "Sublabel explaining that the log level is not kept across server restarts"),
                     isLast: true) {
                     Popup(
                         selection: vm.bind($vm.logLevel, save: vm.saveLogLevel),
@@ -143,31 +132,8 @@ struct ServerScreen: View {
                             ("debug",   String(localized: "server.log_level.debug",
                                                 defaultValue: "Debug",
                                                 comment: "Log level popup option")),
-                            ("trace",   String(localized: "server.log_level.trace",
-                                                defaultValue: "Trace",
-                                                comment: "Log level popup option")),
                         ]
                     )
-                }
-            }
-
-            SectionHeader(String(localized: "server.section.usage",
-                                  defaultValue: "Usage History",
-                                  comment: "Section heading for the local usage history switch in Server screen"))
-            // Deep-link target for the Status screen's "Usage history is off"
-            // notice (see AppServices.ServerAnchor.usageHistory).
-            .id(ServerAnchor.usageHistory.rawValue)
-            ListGroup {
-                Row(
-                    label: String(localized: "server.row.usage_history",
-                                  defaultValue: "Record usage history",
-                                  comment: "Row label for the switch that records local hourly usage history"),
-                    sublabel: String(localized: "server.row.usage_history.sub",
-                                     defaultValue: "Stores hourly per-model token totals in usage.sqlite3. Turning this off keeps existing history.",
-                                     comment: "Sublabel explaining the usage history switch"),
-                    isLast: true
-                ) {
-                    RowSwitch(isOn: vm.bind($vm.usageHistoryEnabled, save: vm.saveUsageHistory))
                 }
             }
 
@@ -175,8 +141,8 @@ struct ServerScreen: View {
                 String(localized: "server.section.storage",
                        defaultValue: "Storage",
                        comment: "Section heading for storage rows in Server screen"),
-                subtitle: String(localized: "server.section.storage.sub",
-                                 defaultValue: "Where models, settings, logs, and the SSD cache live.",
+                subtitle: String(localized: "server.section.storage.sub.models_settings",
+                                 defaultValue: "Where models and settings live.",
                                  comment: "Subtitle for the Storage section in Server screen")
             )
             ListGroup {
@@ -190,32 +156,39 @@ struct ServerScreen: View {
                 ) {
                     TextInput(text: $vm.basePathText, mono: true, width: .controlWide)
                 }
-                FreeRow {
-                    ModelDirectoriesEditor(vm: vm)
-                }
                 Row(
-                    label: String(localized: "server.row.hf_cache",
-                                  defaultValue: "Use Hugging Face local cache",
-                                  comment: "Row label for enabling standard Hugging Face Hub cache model discovery"),
-                    sublabel: String(localized: "server.row.hf_cache.sub",
-                                     defaultValue: "Discover MLX-compatible models from the standard Hugging Face Hub cache.",
-                                     comment: "Sublabel for enabling Hugging Face local cache discovery"),
+                    label: String(localized: "server.row.model_directory",
+                                  defaultValue: "Model Directory",
+                                  comment: "Row label for the model directory field"),
+                    sublabel: String(localized: "server.row.model_directory.sub",
+                                     defaultValue: "Scanned for local models and used as the download target. The server restarts when this changes.",
+                                     comment: "Sublabel under the model directory field"),
                     isLast: true
                 ) {
-                    RowSwitch(isOn: $vm.hfCacheEnabled)
+                    HStack(spacing: 7) {
+                        TextInput(text: $vm.modelDirText, mono: true, width: .controlWide)
+                        Button {
+                            vm.browseModelDirectory()
+                        } label: {
+                            Image(systemName: "folder")
+                        }
+                        .buttonStyle(.br(.plain, size: .small))
+                        .help(String(localized: "server.model_dirs.browse.help",
+                                     defaultValue: "Choose folder",
+                                     comment: "Tooltip for choosing a model directory"))
+                    }
                 }
             }
-            ServerAdvancedSection(vm: vm)
 
             FooterBar(
-                hint: String(localized: "server.footer.hint",
-                             defaultValue: "Listen Address, Log Level, and SSE Keep-Alive Mode apply the moment you change them. The rest (port, default profile, storage, aliases) commits when you click Apply. Port and storage changes take effect after a server restart.",
+                hint: String(localized: "server.footer.hint.launch_config",
+                             defaultValue: "Listen Address, Log Level and the startup options apply the moment you change them; a new Listen Address restarts the server. Port, Base Path and Model Directory commit when you click Apply, which also restarts the server.",
                              comment: "Hint footer text under the Server screen explaining which controls apply immediately vs. via the Apply button"),
                 error: vm.lastError
             ) {
                 Button(String(localized: "server.button.apply",
                               defaultValue: "Apply",
-                              comment: "Button to apply pending server settings: port, default profile, storage, and aliases")) {
+                              comment: "Button to apply pending server settings: port and storage")) {
                     vm.applyServerSettings(services: services)
                 }
                     .buttonStyle(.br(.primary))
@@ -234,87 +207,9 @@ struct ServerScreen: View {
             vm.applyConfig(services.config)
         }
         .onChange(of: services.serverState) { _, _ in
-            // After a restart triggered by saving host/port, reload to pick
-            // up the new effective values.
+            // A restarted server is back on its default log level; reload
+            // so the picker shows what is in effect.
             Task { await vm.load(client: services.client) }
-        }
-    }
-}
-
-private struct ModelDirectoriesEditor: View {
-    var vm: ServerScreenVM
-    @Environment(\.brTheme) private var theme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(String(localized: "server.row.models_directories",
-                                defaultValue: "Model Directories",
-                                comment: "Row label for the model directories editor"))
-                        .font(.brText(13, weight: .medium))
-                        .foregroundStyle(theme.text)
-                    Text(String(localized: "server.row.models_directories.sub",
-                                defaultValue: "The first path is the download target. All paths are scanned for local models.",
-                                comment: "Sublabel under the model directories editor"))
-                        .font(.brText(11.5))
-                        .foregroundStyle(theme.textSecondary)
-                }
-                Spacer(minLength: 12)
-                Button {
-                    vm.addModelDirectory()
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .buttonStyle(.br(.normal, size: .small))
-                .help(String(localized: "server.model_dirs.add.help",
-                             defaultValue: "Add model directory",
-                             comment: "Tooltip for the add model directory button"))
-            }
-
-            VStack(spacing: 7) {
-                ForEach(Array(vm.modelDirTexts.indices), id: \.self) { index in
-                    modelDirRow(index: index)
-                }
-            }
-        }
-    }
-
-    private func modelDirRow(index: Int) -> some View {
-        HStack(spacing: 7) {
-            Text(index == 0
-                 ? String(localized: "server.model_dirs.primary",
-                          defaultValue: "Primary",
-                          comment: "Badge for the first model directory")
-                 : String(format: "#%d", index + 1))
-                .font(.brMono(10, weight: .semibold))
-                .foregroundStyle(index == 0 ? theme.accent : theme.textSecondary)
-                .frame(width: 52, alignment: .leading)
-
-            TextInput(text: Binding(
-                get: { vm.modelDirText(at: index) },
-                set: { vm.setModelDirText($0, at: index) }
-            ), mono: true, width: .controlWide)
-
-            Button {
-                vm.browseModelDirectory(at: index)
-            } label: {
-                Image(systemName: "folder")
-            }
-            .buttonStyle(.br(.plain, size: .small))
-            .help(String(localized: "server.model_dirs.browse.help",
-                         defaultValue: "Choose folder",
-                         comment: "Tooltip for choosing a model directory"))
-
-            Button {
-                vm.removeModelDirectory(at: index)
-            } label: {
-                Image(systemName: "trash")
-            }
-            .buttonStyle(.br(.plain, size: .small))
-            .help(String(localized: "server.model_dirs.remove.help",
-                         defaultValue: "Remove model directory",
-                         comment: "Tooltip for removing a model directory"))
         }
     }
 }
@@ -477,174 +372,6 @@ struct ServerHeroCard: View {
     }
 }
 
-// MARK: - Default profile editor
-
-/// Editor for `GlobalSettings.sampling` (server-wide defaults).
-///
-/// The HTML design surfaces 15 fields here. The server's `SamplingSettings`
-/// dataclass currently backs 6 (context, max-tokens, temperature, top_p,
-/// top_k, repetition_penalty). The other 9 (min_p, presence_penalty, TTL,
-/// thinking, force sampling, pin, etc) are per-model only — we render
-/// them disabled with a "Per-model only" tag so the user knows where to
-/// look. Expander mirrors the design's "Show all fields…" affordance.
-private struct ServerDefaultProfileEditor: View {
-    @Bindable var vm: ServerScreenVM
-
-    @State private var expanded: Bool = false
-    @Environment(\.brTheme) private var theme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ListGroup {
-                Row(label: String(localized: "server.profile.context_window",
-                                  defaultValue: "Context Window",
-                                  comment: "Row label for the context window field in Default Profile"),
-                    sublabel: String(localized: "server.profile.context_window.sub",
-                                     defaultValue: "Maximum prompt + completion tokens.",
-                                     comment: "Sublabel for the context window field")) {
-                    TextInput(text: $vm.samplingContextText, mono: true, suffix: "tk", width: .controlCompact)
-                }
-                Row(label: String(localized: "server.profile.max_tokens",
-                                  defaultValue: "Max Tokens",
-                                  comment: "Row label for the max tokens field"),
-                    sublabel: String(localized: "server.profile.max_tokens.sub",
-                                     defaultValue: "Server-wide cap on generated tokens.",
-                                     comment: "Sublabel for the max tokens field")) {
-                    TextInput(text: $vm.samplingMaxTokensText, mono: true, suffix: "tk", width: .controlCompact)
-                }
-                Row(label: String(localized: "server.profile.temperature",
-                                  defaultValue: "Temperature",
-                                  comment: "Row label for the temperature field"),
-                    sublabel: String(localized: "server.profile.temperature.sub",
-                                     defaultValue: "Sampling randomness (0–2).",
-                                     comment: "Sublabel for the temperature field")) {
-                    TextInput(text: $vm.samplingTemperatureText, placeholder: "0.7", mono: true, width: .controlNarrow)
-                }
-                Row(label: String(localized: "server.profile.top_p",
-                                  defaultValue: "Top P",
-                                  comment: "Row label for the Top P field"),
-                    sublabel: String(localized: "server.profile.top_p.sub",
-                                     defaultValue: "Nucleus sampling cutoff (0–1).",
-                                     comment: "Sublabel for the Top P field")) {
-                    TextInput(text: $vm.samplingTopPText, mono: true, width: .controlNarrow)
-                }
-                Row(label: String(localized: "server.profile.top_k",
-                                  defaultValue: "Top K",
-                                  comment: "Row label for the Top K field"),
-                    sublabel: String(localized: "server.profile.top_k.sub",
-                                     defaultValue: "Limit candidates to top K. 0 = disabled.",
-                                     comment: "Sublabel for the Top K field")) {
-                    TextInput(text: $vm.samplingTopKText, mono: true, width: .controlNarrow)
-                }
-                Row(label: String(localized: "server.profile.repetition_penalty",
-                                  defaultValue: "Repetition Penalty",
-                                  comment: "Row label for the repetition penalty field"),
-                    sublabel: String(localized: "server.profile.repetition_penalty.sub",
-                                     defaultValue: "Penalize repeated tokens.",
-                                     comment: "Sublabel for the repetition penalty field"),
-                    isLast: !expanded
-                ) {
-                    TextInput(text: $vm.samplingRepetitionPenaltyText, mono: true, width: .controlNarrow)
-                }
-                if expanded {
-                    // The remaining design rows aren't server-backed yet —
-                    // surfaced disabled with a "Per-model only" pill so the
-                    // user knows to set them in the per-model Advanced tab.
-                    perModelOnlyRow(label: String(localized: "server.profile.min_p",
-                                                  defaultValue: "Min P",
-                                                  comment: "Disabled row label for Min P"),
-                                    note: String(localized: "server.profile.min_p.note",
-                                                 defaultValue: "Server defaults don't include min_p; set on a model profile.",
-                                                 comment: "Note explaining Min P is per-model only"))
-                    perModelOnlyRow(label: String(localized: "server.profile.presence_penalty",
-                                                  defaultValue: "Presence Penalty",
-                                                  comment: "Disabled row label for Presence Penalty"),
-                                    note: String(localized: "server.profile.presence_penalty.note",
-                                                 defaultValue: "Per-model only.",
-                                                 comment: "Note marking Presence Penalty as per-model only"))
-                    perModelOnlyRow(label: String(localized: "server.profile.ttl",
-                                                  defaultValue: "TTL",
-                                                  comment: "Disabled row label for TTL"),
-                                    note: String(localized: "server.profile.ttl.note",
-                                                 defaultValue: "Per-model only — see Models → [model] → Basic.",
-                                                 comment: "Note explaining TTL is per-model only and where to find it"))
-                    perModelOnlyRow(label: String(localized: "server.profile.enable_thinking",
-                                                  defaultValue: "Enable Thinking",
-                                                  comment: "Disabled row label for Enable Thinking"),
-                                    note: String(localized: "server.profile.enable_thinking.note",
-                                                 defaultValue: "Per-model only — set on a profile.",
-                                                 comment: "Note marking Enable Thinking as per-model only"))
-                    perModelOnlyRow(label: String(localized: "server.profile.limit_tool_output",
-                                                  defaultValue: "Limit Tool Output",
-                                                  comment: "Disabled row label for Limit Tool Output"),
-                                    note: String(localized: "server.profile.limit_tool_output.note",
-                                                 defaultValue: "Per-model only.",
-                                                 comment: "Note marking Limit Tool Output as per-model only"))
-                    perModelOnlyRow(label: String(localized: "server.profile.force_sampling",
-                                                  defaultValue: "Force Sampling",
-                                                  comment: "Disabled row label for Force Sampling"),
-                                    note: String(localized: "server.profile.force_sampling.note",
-                                                 defaultValue: "Per-model only.",
-                                                 comment: "Note marking Force Sampling as per-model only"))
-                    perModelOnlyRow(label: String(localized: "server.profile.pin_in_memory",
-                                                  defaultValue: "Pin in memory",
-                                                  comment: "Disabled row label for Pin in memory"),
-                                    note: String(localized: "server.profile.pin_in_memory.note",
-                                                 defaultValue: "Per-model only.",
-                                                 comment: "Note marking Pin in memory as per-model only"))
-                    perModelOnlyRow(label: String(localized: "server.profile.speculative_decoding",
-                                                  defaultValue: "Speculative decoding",
-                                                  comment: "Disabled row label for Speculative decoding"),
-                                    note: String(localized: "server.profile.speculative_decoding.note",
-                                                 defaultValue: "Per-model only — see Models → [model] → Advanced.",
-                                                 comment: "Note explaining Speculative decoding is per-model only and where to find it"),
-                                    isLast: true)
-                }
-            }
-            HStack {
-                Spacer()
-                Button {
-                    expanded.toggle()
-                } label: {
-                    Text(expanded
-                         ? String(localized: "server.profile.show_fewer",
-                                  defaultValue: "Show fewer",
-                                  comment: "Toggle label to collapse the advanced sampling fields list")
-                         : String(localized: "server.profile.show_all",
-                                  defaultValue: "Show all fields…",
-                                  comment: "Toggle label to expand the advanced sampling fields list"))
-                        .font(.brText(11.5, weight: .medium))
-                }
-                .buttonStyle(.br(.plain, size: .small))
-                .padding(.horizontal, 14)
-                .padding(.top, 4)
-                .padding(.bottom, 10)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func perModelOnlyRow(label: String, note: String, isLast: Bool = false) -> some View {
-        Row(label: label, sublabel: note, isLast: isLast) {
-            Text(String(localized: "server.profile.per_model_only",
-                        defaultValue: "Per-model only",
-                        comment: "Pill text marking a sampling field as configurable only on individual model profiles"))
-                .font(.brText(10.5, weight: .heavy))
-                .kerning(0.6)
-                .textCase(.uppercase)
-                .foregroundStyle(theme.textTertiary)
-                .padding(.horizontal, 8)
-                .frame(height: 22)
-                .background(
-                    Capsule().fill(theme.codeBg)
-                )
-                .overlay(
-                    Capsule().strokeBorder(theme.inputBorder, lineWidth: 0.5)
-                )
-        }
-    }
-}
-
 // MARK: - Endpoints
 
 private struct APIEndpointsList: View {
@@ -665,125 +392,10 @@ private struct APIEndpointsList: View {
             }
             Row(label: String(localized: "server.endpoint.health",
                               defaultValue: "Health probe",
-                              comment: "API endpoint row label for the health probe URL")) {
+                              comment: "API endpoint row label for the health probe URL"),
+                isLast: true) {
                 CodeChip(value: "http://\(host):\(port)/health")
             }
-            Row(label: String(localized: "server.endpoint.metrics",
-                              defaultValue: "Metrics (Prometheus)",
-                              comment: "API endpoint row label for the Prometheus metrics URL"),
-                isLast: true) {
-                CodeChip(value: "http://\(host):\(port)/metrics")
-            }
         }
     }
 }
-
-// MARK: - Advanced disclosure
-
-/// Phase 4 — Server identity / protocol knobs that the average user never
-/// touches: request limits, `server_aliases` (extra host names the server
-/// identifies as for cookie + host-header purposes), and SSE keep-alive.
-/// Hidden behind a chevron so they don't crowd the main ServerScreen surface,
-/// but rendered inline (not in a popover) so power users can scroll-find them.
-private struct ServerAdvancedSection: View {
-    @Bindable var vm: ServerScreenVM
-
-    @State private var expanded: Bool = false
-    @Environment(\.brTheme) private var theme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Custom disclosure header — DisclosureGroup's default styling
-            // doesn't match the rest of the screen (uses SF Pro vs brText,
-            // adds its own padding). Roll our own to stay consistent with
-            // SectionHeader.
-            Button {
-                expanded.toggle()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(theme.textSecondary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .animation(.easeOut(duration: 0.12), value: expanded)
-                    Text(String(localized: "server.section.advanced",
-                                defaultValue: "Advanced",
-                                comment: "Disclosure header for the advanced server settings"))
-                        .font(.brText(11, weight: .semibold))
-                        .foregroundStyle(theme.textSecondary)
-                        .textCase(.uppercase)
-                        .kerning(0.6)
-                    Spacer()
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            // Matches SectionHeader's indent (card gutter + row inset).
-            .padding(.horizontal, 28)
-            .padding(.top, 22)
-            .padding(.bottom, 8)
-
-            if expanded {
-                ListGroup {
-                    Row(
-                        label: String(localized: "server.advanced.max_audio_upload_size",
-                                      defaultValue: "Maximum Audio Upload Size",
-                                      comment: "Advanced row label for the audio upload size limit"),
-                        sublabel: String(localized: "server.advanced.max_audio_upload_size.sub",
-                                         defaultValue: "Maximum file size accepted by audio transcription and processing endpoints. Higher values can increase memory use for concurrent requests.",
-                                         comment: "Sublabel describing the audio upload size limit")
-                    ) {
-                        TextInput(
-                            text: $vm.maxAudioUploadSizeText,
-                            placeholder: "100MB",
-                            mono: true,
-                            width: .controlCompact
-                        )
-                    }
-                    Row(
-                        label: String(localized: "server.advanced.sse_keepalive",
-                                      defaultValue: "SSE Keep-Alive Mode",
-                                      comment: "Advanced row label for the SSE keep-alive mode picker"),
-                        sublabel: String(localized: "server.advanced.sse_keepalive.sub",
-                                         defaultValue: "How the server keeps long-lived SSE streams open. \"chunk\" emits an empty data line, \"comment\" emits `: ping`, \"off\" disables.",
-                                         comment: "Sublabel describing the SSE keep-alive mode options")
-                    ) {
-                        Popup(
-                            selection: vm.bind($vm.sseKeepaliveMode, save: vm.saveSseKeepaliveMode),
-                            width: .controlCompact,
-                            options: [
-                                ("chunk",   String(localized: "server.advanced.sse_keepalive.chunk",
-                                                    defaultValue: "Chunk",
-                                                    comment: "SSE keep-alive mode option: empty data chunk")),
-                                ("comment", String(localized: "server.advanced.sse_keepalive.comment",
-                                                    defaultValue: "Comment",
-                                                    comment: "SSE keep-alive mode option: comment ping")),
-                                ("off",     String(localized: "server.advanced.sse_keepalive.off",
-                                                    defaultValue: "Off",
-                                                    comment: "SSE keep-alive mode option: disabled")),
-                            ]
-                        )
-                    }
-                    Row(
-                        label: String(localized: "server.advanced.aliases",
-                                      defaultValue: "Server Aliases",
-                                      comment: "Advanced row label for the server aliases input"),
-                        sublabel: String(localized: "server.advanced.aliases.sub",
-                                         defaultValue: "Extra host names the server identifies as. Comma-separated. Used for cookie / Host header matching.",
-                                         comment: "Sublabel describing the server aliases input format"),
-                        isLast: true
-                    ) {
-                        TextInput(
-                            text: $vm.serverAliasesText,
-                            placeholder: "bigrabbit.local, BigRabbit.lan",
-                            mono: true,
-                            width: .controlWide
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-

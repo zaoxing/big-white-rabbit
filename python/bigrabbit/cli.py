@@ -237,7 +237,8 @@ def _cmd_serve(argv: list[str]) -> int:
                     help="max cached MLX prompt snapshots, LRU (default 2)")
     ap.add_argument("--safety", choices=("on", "off"), default=None,
                     help="review tool calls and replies with the probes bundled for "
-                         "the model, or with --safety-config's (default off)")
+                         "the model, or with --safety-config's (default off). With "
+                         "--model-dir, models without bundled probes load unreviewed")
     ap.add_argument("--safety-config", default=None, metavar="PLAN|off",
                     help="monitor requests with the probes and policies of this plan "
                          "(MLX, single model; see SAFETY.md). Default: "
@@ -344,14 +345,20 @@ def _cmd_serve(argv: list[str]) -> int:
         args.safety_config = None
     if args.safety == "on" and args.safety_config is None:
         args.safety_config = "on"
-    if args.safety_config and (args.engine != "mlx" or args.model_dir is not None):
+    pooled = args.model_dir is not None
+    if args.safety_config and (
+        (pooled and args.safety_config != "on") or (not pooled and args.engine != "mlx")
+    ):
         # A plan's probes belong to one checkpoint, and only the MLX engine can
         # read activations. Refused, not ignored: running unmonitored after
-        # asking for monitoring is the one outcome nobody wants.
-        print("br serve: --safety and --safety-config need --engine mlx and a "
-              "single -m model", file=sys.stderr)
+        # asking for monitoring is the one outcome nobody wants. Over a model
+        # directory `--safety on` monitors the models that have bundled probes
+        # and says which ones do not (GET /v1/safety/status).
+        print("br serve: --safety-config needs --engine mlx and a single -m model; "
+              "with --model-dir use --safety on", file=sys.stderr)
         return 2
-    if args.safety_config == "on" and (problem := _no_bundled_safety(args.model)):
+    if args.safety_config == "on" and (
+            problem := _no_safety_extra() if pooled else _no_bundled_safety(args.model)):
         print(f"br serve: {problem}", file=sys.stderr)
         return 2
 
@@ -448,6 +455,14 @@ def _cmd_serve(argv: list[str]) -> int:
         engine=args.engine,
     )
     return 0
+
+
+def _no_safety_extra() -> str | None:
+    try:
+        from .safety import config  # noqa: F401
+    except ImportError:
+        return "--safety on needs the safety extra: pip install -e '.[serve,safety]'"
+    return None
 
 
 def _no_bundled_safety(model: str | None) -> str | None:

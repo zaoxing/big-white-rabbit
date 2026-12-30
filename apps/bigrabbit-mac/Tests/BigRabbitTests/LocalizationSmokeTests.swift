@@ -25,13 +25,12 @@ final class LocalizationSmokeTests: XCTestCase {
         return bundle
     }()
 
+    /// Error templates that carry the underlying error text as `%@`.
     private static let simplifiedChineseErrorKeys: [String] = [
-        "quant.error.cancel_failed",
-        "quant.error.load_models",
-        "quant.error.remove_failed",
-        "quant.error.start_failed",
-        "quant.upload.error.cancel_failed",
-        "quant.upload.error.remove_failed",
+        "welcome.error.mkdir_failed",
+        "welcome.error.python_runtime_failed",
+        "welcome.error.save_config_failed",
+        "welcome.error.start_server_failed",
     ]
 
     /// Hard-coded baseline of common.* keys → English values. Only the
@@ -39,10 +38,9 @@ final class LocalizationSmokeTests: XCTestCase {
     /// any drift means someone touched the catalog without updating call
     /// sites (or vice versa).
     private static let commonBaseline: [(key: String, en: String)] = [
+        ("common.back",   "Back"),
         ("common.cancel", "Cancel"),
         ("common.copy",   "Copy"),
-        ("common.create", "Create"),
-        ("common.open",   "Open"),
         ("common.save",   "Save"),
     ]
 
@@ -54,28 +52,25 @@ final class LocalizationSmokeTests: XCTestCase {
         // Welcome wizard
         "welcome.window.title", "welcome.button.start_server",
         // Main app shell
+        "sidebar.integrations", "sidebar.appearance",
         "about.section.project", "about.license.name",
-        "logs.section.title", "network.section.proxies.title",
+        "logs.section.title", "logs.empty",
         // Server-side screens
-        "server.section.advanced", "server.row.base_path",
-        "security.section.api_key", "security.api_key.row_label",
-        "integrations.section.claude_code", "integrations.tool.codex",
-        "performance.section.cache", "performance.cache.enabled",
+        "server.row.base_path", "server.button.apply",
+        "integrations.tool.opencode", "integrations.setup.advanced.label",
         "status.section.system", "status.section.active_now",
         // High-density screens
         "models.active.title", "models.library.title",
         "downloads.hf.section.title", "downloads.active.title",
-        "quant.header.title", "quant.about.title",
         // Profile + bench
         "profile.scope.preset", "profile.detail.section.sampling",
-        "bench.accuracy.header.title", "bench.accuracy.section.queue",
         "bench.throughput.header.title", "bench.throughput.section.configuration",
         "bench.context.header.title", "bench.context.section.configuration",
         // Settings + helpers
-        "settings.section.basic", "settings.advanced.experimental.section",
-        "appearance.row.menubar_icon", "appearance.row.menubar_icon.restore",
+        "settings.section.basic", "settings.section.profiles",
+        "appearance.row.menubar_icon", "appearance.row.average_activity",
         // Menubar + updates
-        "menubar.item.quit", "menubar.stats.session_section",
+        "menubar.item.quit", "menubar.stats.cache_efficiency",
         "menubar.item.settings", "menubar.item.web_dashboard",
         "update.channel.stable", "update.confirm.title",
     ]
@@ -144,7 +139,7 @@ final class LocalizationSmokeTests: XCTestCase {
             XCTAssertEqual(root?["sourceLanguage"] as? String, "en",
                            "catalog sourceLanguage should be en")
             let strings = root?["strings"] as? [String: Any] ?? [:]
-            XCTAssertGreaterThan(strings.count, 800,
+            XCTAssertGreaterThan(strings.count, 300,
                                  "catalog suspiciously small (\(strings.count) keys)")
         } catch {
             XCTFail("Localizable.xcstrings is not valid JSON: \(error)")

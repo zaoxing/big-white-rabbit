@@ -1,4 +1,4 @@
-// Owns the optional per-metric status items (LIV / AVG / ALL). sync()
+// Owns the optional serving-stats status item (AVG). sync()
 // reconciles the items against the Appearance toggles and repaints their
 // glyphs — but only when a cheap value signature says the pixels actually
 // changed, because every button.image assignment makes the menubar
@@ -20,9 +20,7 @@ final class MenubarMetricItemsController: NSObject, NSPopoverDelegate {
     }
 
     private static let specs: [ItemSpec] = [
-        ItemSpec(kind: .live, defaultsKey: MenubarMetricPrefs.liveKey, tag: "LIV"),
         ItemSpec(kind: .average, defaultsKey: MenubarMetricPrefs.averageKey, tag: "AVG"),
-        ItemSpec(kind: .alltime, defaultsKey: MenubarMetricPrefs.alltimeKey, tag: "ALL"),
     ]
 
     private struct ItemEntry {

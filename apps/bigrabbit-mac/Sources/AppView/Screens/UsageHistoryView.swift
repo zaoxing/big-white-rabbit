@@ -1,50 +1,25 @@
 import SwiftUI
 
-/// On-screen-only historical polling, independent of live serving stats.
+/// Per-model request and token totals from `/admin/api/usage`.
+///
+/// The server keeps counters, not a time series: the figures count from when
+/// it started, so there is no range to pick and no per-day chart to draw.
+/// On-screen-only polling, independent of the live serving stats.
 struct UsageHistoryView: View {
     @Environment(AppServices.self) private var services
-    @State private var period = "today"
     @State private var model = ""
-    @State private var models: [String] = []
     @State private var data: UsageHistoryDTO?
     @State private var error: String?
-    /// Recording switched off in Server settings: a distinct state, not a failure.
-    @State private var disabled = false
-
-    @State private var peak: Double = 1
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(String(localized: "status.usage.heading",
-                                 defaultValue: "Usage History",
-                                 comment: "Section header for the local usage history panel"),
-                          subtitle: String(localized: "status.usage.subtitle",
-                                           defaultValue: "Local aggregates · server local time · 400-day retention",
-                                           comment: "Subtitle under the usage history header describing data scope"))
+            SectionHeader(String(localized: "status.usage.heading.totals",
+                                 defaultValue: "Usage",
+                                 comment: "Section header for the per-model usage totals panel"),
+                          subtitle: String(localized: "status.usage.subtitle.since_start",
+                                           defaultValue: "Requests and tokens since the server started",
+                                           comment: "Subtitle under the usage header saying the figures count from server start"))
             HStack {
-                Picker(String(localized: "status.usage.range",
-                              defaultValue: "Time range",
-                              comment: "Picker label for the usage history time range"),
-                       selection: $period) {
-                    Text(String(localized: "status.usage.range.today",
-                                defaultValue: "Today",
-                                comment: "Usage history range option")).tag("today")
-                    Text(String(localized: "status.usage.range.yesterday",
-                                defaultValue: "Yesterday",
-                                comment: "Usage history range option")).tag("yesterday")
-                    Text(String(localized: "status.usage.range.7d",
-                                defaultValue: "7 Days",
-                                comment: "Usage history range option")).tag("7d")
-                    Text(String(localized: "status.usage.range.30d",
-                                defaultValue: "30 Days",
-                                comment: "Usage history range option")).tag("30d")
-                    Text(String(localized: "status.usage.range.90d",
-                                defaultValue: "90 Days",
-                                comment: "Usage history range option")).tag("90d")
-                    Text(String(localized: "status.usage.range.month",
-                                defaultValue: "This Month",
-                                comment: "Usage history range option for the current calendar month")).tag("month")
-                }
                 Picker(String(localized: "status.usage.model",
                               defaultValue: "Model",
                               comment: "Picker label for the usage history model filter"),
@@ -52,7 +27,7 @@ struct UsageHistoryView: View {
                     Text(String(localized: "status.usage.all_models",
                                 defaultValue: "All Models",
                                 comment: "Usage history model filter option that includes every model")).tag("")
-                    ForEach(models, id: \.self) { Text($0).tag($0) }
+                    ForEach(modelIds, id: \.self) { Text($0).tag($0) }
                 }
             }
             .padding(.horizontal, 18)
@@ -60,75 +35,55 @@ struct UsageHistoryView: View {
                 Text(error).font(.brText(12)).foregroundStyle(.secondary)
                     .padding(.horizontal, 18)
             }
-            if disabled {
-                HStack(spacing: 12) {
-                    Text(String(localized: "status.usage.disabled",
-                                defaultValue: "Usage history is off. Turn it on in Server settings.",
-                                comment: "Shown on the Status screen when usage history recording is switched off"))
-                        .font(.brText(12)).foregroundStyle(.secondary)
-                    Button(String(localized: "status.usage.open_settings",
-                                  defaultValue: "Open Server Settings",
-                                  comment: "Button that jumps from the Status screen to the usage history switch on the Server screen")) {
-                        services.requestedServerAnchor = .usageHistory
-                        services.requestedSection = .server
-                    }
-                    .buttonStyle(.br(.normal, size: .small))
-                }
-                .padding(.horizontal, 18)
-            } else if let data {
-                totals(data.totals)
-                if data.totals.requests == 0 {
-                    Text(String(localized: "status.usage.empty",
-                                defaultValue: "No recorded usage in this range. History begins after upgrading.",
-                                comment: "Shown when the selected usage history range has no recorded requests"))
+            if let data {
+                let shown = Self.totals(in: data, for: model)
+                totals(shown)
+                if shown.requests == 0 {
+                    Text(String(localized: "status.usage.empty.since_start",
+                                defaultValue: "No requests served since the server started.",
+                                comment: "Shown when no requests have been recorded since the server started"))
                         .font(.brText(12)).foregroundStyle(.secondary)
                         .padding(.horizontal, 18)
                 }
-                ListGroup {
-                    ForEach(data.models, id: \.modelId) { row in
-                        Row(label: row.modelId ?? "", sublabel: detail(row)) {
-                            VStack(alignment: .trailing, spacing: 3) {
-                                Text(String(localized: "status.usage.row.tokens",
-                                            defaultValue: "\(compact(row.totalTokens)) tokens",
-                                            comment: "Per-model total token count; placeholder is a compact number"))
-                                Text(String(localized: "status.usage.row.requests_speed",
-                                            defaultValue: "\(row.requests) requests · \(speed(row.generationTps)) tok/s",
-                                            comment: "Per-model request count and output speed; placeholders are a count and a formatted tokens-per-second value"))
-                                    .foregroundStyle(.secondary)
-                            }.font(.brMono(11))
+                let rows = Self.rows(in: data, for: model)
+                if !rows.isEmpty {
+                    ListGroup {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                            Row(label: row.modelId ?? "", sublabel: detail(row),
+                                isLast: index == rows.count - 1) {
+                                VStack(alignment: .trailing, spacing: 3) {
+                                    Text(String(localized: "status.usage.row.tokens",
+                                                defaultValue: "\(compact(row.totalTokens)) tokens",
+                                                comment: "Per-model total token count; placeholder is a compact number"))
+                                    Text(String(localized: "status.usage.row.requests_speed",
+                                                defaultValue: "\(row.requests) requests · \(speed(row.generationTps)) tok/s",
+                                                comment: "Per-model request count and output speed; placeholders are a count and a formatted tokens-per-second value"))
+                                        .foregroundStyle(.secondary)
+                                }.font(.brMono(11))
+                            }
                         }
                     }
                 }
-                heatmap(data.heatmap)
             } else if error == nil {
                 ProgressView().padding(.horizontal, 18)
             }
         }
-        .onChange(of: period) { _, _ in model = "" }
-        .task(id: "\(period):\(model)") {
-            data = nil
+        .task {
             while !Task.isCancelled {
                 do {
-                    let result = try await services.client.getUsage(range: period, model: model)
+                    let result = try await services.client.getUsage()
                     try Task.checkCancellation()
-                    disabled = result.enabled == false
-                    if disabled {
-                        data = nil
-                        models = []
-                        error = nil
-                    } else {
-                        data = result
-                        peak = Double(max(1, result.heatmap.flatMap(\.tokens).max() ?? 1))
-                        if model.isEmpty { models = result.models.compactMap(\.modelId) }
-                        error = result.available && result.droppedRequests == 0 ? nil :
-                            String(localized: "status.usage.delayed",
-                                   defaultValue: "History may be incomplete: storage is delayed or the pending buffer overflowed.",
-                                   comment: "Warning shown when usage history storage is degraded but data is still displayed")
+                    data = result
+                    error = nil
+                    // A model that is no longer reported (stats were
+                    // cleared) cannot stay selected: the picker would show
+                    // a blank and the tiles a model with no figures.
+                    if !model.isEmpty && !result.models.contains(where: { $0.modelId == model }) {
+                        model = ""
                     }
                 } catch {
                     if Task.isCancelled { return }
                     data = nil
-                    disabled = false
                     self.error = String(localized: "status.usage.unavailable",
                                         defaultValue: "Usage history is unavailable. Inference continues normally.",
                                         comment: "Error shown when the usage history endpoint cannot be reached")
@@ -136,6 +91,22 @@ struct UsageHistoryView: View {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }
+    }
+
+    private var modelIds: [String] {
+        data?.models.compactMap(\.modelId) ?? []
+    }
+
+    /// The figures for the tiles: the server's totals for every model, or
+    /// the selected model's own row. The server's `totals` always covers all
+    /// models, so a per-model view has to come from that model's row.
+    nonisolated static func totals(in data: UsageHistoryDTO, for model: String) -> UsageHistoryDTO.UsageTotalsDTO {
+        guard !model.isEmpty else { return data.totals }
+        return data.models.first { $0.modelId == model } ?? data.totals
+    }
+
+    nonisolated static func rows(in data: UsageHistoryDTO, for model: String) -> [UsageHistoryDTO.UsageTotalsDTO] {
+        model.isEmpty ? data.models : data.models.filter { $0.modelId == model }
     }
 
     private func totals(_ value: UsageHistoryDTO.UsageTotalsDTO) -> some View {
@@ -171,52 +142,6 @@ struct UsageHistoryView: View {
         .frame(maxWidth: .infinity, alignment: .leading).padding(12)
         .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 10))
         .help(value.formatted())
-    }
-
-    private func heatmap(_ days: [UsageHistoryDTO.UsageDayDTO]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(String(localized: "status.usage.heatmap.title",
-                        defaultValue: "Token Usage by Day and Hour",
-                        comment: "Heading above the usage history day/hour heatmap"))
-                .font(.brText(13))
-            Text(String(localized: "status.usage.heatmap.note",
-                        defaultValue: "00–23 hours · darker green means more tokens · repeated DST hours combine",
-                        comment: "Legend text under the usage heatmap heading"))
-                .font(.brText(11)).foregroundStyle(.secondary)
-            HStack(spacing: 3) {
-                Text("").frame(width: 78)
-                ForEach(0..<24) { hour in
-                    Text(hour % 3 == 0 ? String(format: "%02d", hour) : "")
-                        .font(.brMono(9)).frame(maxWidth: .infinity)
-                }
-            }
-            ScrollView {
-                LazyVStack(spacing: 3) {
-                    ForEach(days.reversed()) { day in
-                        HStack(spacing: 3) {
-                            Text(day.date).font(.brMono(10)).frame(width: 78, alignment: .leading)
-                            ForEach(0..<24) { hour in
-                                // The server always emits 24 cells; guard anyway so a
-                                // short array can never index out of range.
-                                let count = hour < day.tokens.count ? day.tokens[hour] : 0
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(count == 0 ? Color.secondary.opacity(0.1) :
-                                            Color.green.opacity(0.2 + 0.8 * sqrt(Double(count) / peak)))
-                                    .frame(height: 14)
-                                    .help(cellLabel(day.date, hour, count))
-                                    .accessibilityLabel(cellLabel(day.date, hour, count))
-                            }
-                        }
-                    }
-                }
-            }.frame(height: min(220, CGFloat(days.count * 17)))
-        }.padding(.horizontal, 18)
-    }
-
-    private func cellLabel(_ date: String, _ hour: Int, _ count: Int) -> String {
-        String(localized: "status.usage.heatmap.cell",
-               defaultValue: "\(date) \(String(format: "%02d", hour)):00 · \(count.formatted()) tokens",
-               comment: "Tooltip and accessibility label for one heatmap cell; placeholders are the date, the two-digit hour, and a formatted token count")
     }
 
     private func compact(_ count: Int) -> String {

@@ -5,11 +5,7 @@
 import Foundation
 
 enum MenubarMetricPrefs {
-    /// Reused legacy key: users who had the inline live-activity text ON
-    /// automatically get the LIV status item (migration by key reuse).
-    static let liveKey = "showLiveActivityInMenuBar"
     static let averageKey = "menubar.showAverageActivity"
-    static let alltimeKey = "menubar.showAlltimeActivity"
     /// Double seconds. Absent → 1.0; anything outside the picker set is
     /// clamped back to 1.0 so a corrupt write can't stall or spin the poller.
     static let refreshIntervalKey = "menubar.refreshInterval"
@@ -29,22 +25,7 @@ enum MenubarMetricPrefs {
     }
 
     static var enabledMetrics: EnabledMetrics {
-        let defaults = UserDefaults.standard
-        return EnabledMetrics(
-            live: defaults.bool(forKey: liveKey),
-            average: defaults.bool(forKey: averageKey),
-            alltime: defaults.bool(forKey: alltimeKey)
-        )
-    }
-
-    /// Which models the menubar Models submenu lists below the loaded
-    /// section. Loaded models always show regardless.
-    static let modelLibraryScopeKey = "menubar.modelLibraryScope"
-
-    static var modelLibraryScope: MenuBarModelScope {
-        MenuBarModelScope(
-            rawValue: UserDefaults.standard.string(forKey: modelLibraryScopeKey) ?? ""
-        ) ?? .all
+        EnabledMetrics(average: UserDefaults.standard.bool(forKey: averageKey))
     }
 
     // Host-metric bar items (CPU / GPU / MEM). These drive the system
@@ -71,17 +52,10 @@ struct EnabledSystemItems: Equatable, Sendable {
     var any: Bool { cpu || gpu || memory }
 }
 
-/// Unknown raw values (corrupt writes, future removals) fall back to .all —
-/// the behavior the menu always had.
-enum MenuBarModelScope: String, CaseIterable, Sendable {
-    case favoritesOnly = "favorites"
-    case all = "all"
-}
-
+/// Which serving-stats items the menu bar shows. Only the since-start
+/// average (AVG) exists: the server reports no per-request progress.
 struct EnabledMetrics: Equatable, Sendable {
-    var live: Bool
     var average: Bool
-    var alltime: Bool
 
-    var any: Bool { live || average || alltime }
+    var any: Bool { average }
 }

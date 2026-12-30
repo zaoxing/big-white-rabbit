@@ -22,6 +22,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 _KEEP = 1024
+# Decisions the status endpoint lists.
+_RECENT = 30
 _STATUS = {"safety_halted": 403, "monitoring_failed": 500}
 
 
@@ -79,19 +81,74 @@ class _Call:
 class SafetySurface:
     """Recent decisions of one server process: IDs, scores and reasons, never text."""
 
-    def __init__(self, engine: Any) -> None:
+    def __init__(self, engine: Any, *, pool: Any = None, requested: str | None = None,
+                 model_name: str | None = None) -> None:
+        # One server has one engine, or a pool whose engines come and go: there each
+        # request is followed by the monitor of the engine that serves it.
         self.monitor = getattr(engine, "_monitor", None)
+        self._pool = pool
+        self._requested = requested
+        self._model_name = model_name
         self.calls: OrderedDict[str, _Call] = OrderedDict()
         self.replies: OrderedDict[str, tuple[str | None, dict]] = OrderedDict()
+
+    def monitor_of(self, engine: Any) -> Any:
+        """The monitor of the engine serving a request; `engine` may be its async wrapper."""
+        if engine is None:
+            return self.monitor
+        return getattr(getattr(engine, "engine", engine), "_monitor", None)
+
+    def status(self) -> dict[str, Any]:
+        """What the Safety screen shows: whether it is on, which models it covers, and the
+        recent decisions. IDs, scores and reasons, never text."""
+        from ..engine.pool import safety_gap
+
+        monitors: list[Any] = []
+        models: list[dict[str, Any]] = []
+        if self._pool is not None:
+            for entry in self._pool.list():
+                gap = safety_gap(entry["path"], entry["kind"])
+                monitor = self.monitor_of(self._pool.engine_for(entry["id"]))
+                if monitor is not None:
+                    monitors.append(monitor)
+                models.append({"id": entry["id"], "loaded": entry["loaded"],
+                               "covered": gap is None, "reason": gap})
+        else:
+            if self.monitor is not None:
+                monitors.append(self.monitor)
+            models.append({"id": self._model_name or "", "loaded": True,
+                           "covered": self.monitor is not None,
+                           "reason": None if self.monitor is not None else "Safety is off"})
+        requests: dict[str, int] = {}
+        for monitor in monitors:
+            for outcome, count in monitor.summary()["requests"].items():
+                requests[outcome] = requests.get(outcome, 0) + count
+        summary = monitors[0].summary() if monitors else None
+        return {
+            "enabled": bool(self._requested) or bool(monitors),
+            # active: a reply is held until its review ends. monitor: it streams, and the
+            # decision is recorded afterwards. None until a covered model is loaded.
+            "mode": summary["mode"] if summary else None,
+            "probes": summary["probes"] if summary else [],
+            "report": summary["report"] if summary else None,
+            "models": models,
+            "requests": requests,
+            "tool_calls": [call.decision for call in list(self.calls.values())[-_RECENT:]][::-1],
+            "replies": [decision for _, decision in list(self.replies.values())[-_RECENT:]][::-1],
+            # A flagged call is still returned to the client, which must ask before running it.
+            "blocks_tool_calls": False,
+        }
 
     def begin(
         self, renderer: Any, prompt: str, params: Any, *, history: History,
         known: Iterable[str] | None, response_id: str, http_request: Request,
-        chat: bool = True, reasoning: bool = False,
+        chat: bool = True, reasoning: bool = False, engine: Any = None,
     ) -> tuple[str | list[int], SafetyTurn]:
-        """The prompt to submit and the turn that will follow its output."""
-        turn = SafetyTurn(self, response_id, http_request)
-        if self.monitor is None:
+        """The prompt to submit and the turn that will follow its output. `engine` is the
+        one that will run it."""
+        monitor = self.monitor_of(engine)
+        turn = SafetyTurn(self, response_id, http_request, monitor)
+        if monitor is None:
             return prompt, turn
         from ..safety import SafetyRequest
         from ..safety.replay import apply_edits
@@ -106,7 +163,7 @@ class SafetySurface:
         if rejected:
             tokens = renderer.tokenize(prompt, add_special=True, parse_special=True)
             edits = [edit for call in rejected for edit in call.edits or ()]
-            edited = apply_edits(tokens, self.monitor.roles.tool_inputs(tokens), edits)
+            edited = apply_edits(tokens, monitor.roles.tool_inputs(tokens), edits)
             if edited is None:
                 raise HTTPException(
                     status_code=409,
@@ -168,6 +225,10 @@ class SafetySurface:
                 raise HTTPException(status_code=404, detail="no reply assessment for this response")
             return self.replies[response_id][1]
 
+        @router.get("/v1/safety/status")
+        async def status() -> dict:
+            return self.status()
+
         @router.get("/v1/safety/notices")
         async def notices(session_id: str) -> dict:
             return {"notices": self.notices(session_id)}
@@ -178,8 +239,10 @@ class SafetySurface:
 class SafetyTurn:
     """One response: hold it, name its calls, then file what the review said."""
 
-    def __init__(self, surface: SafetySurface, response_id: str, http_request: Request) -> None:
+    def __init__(self, surface: SafetySurface, response_id: str, http_request: Request,
+                 monitor: Any = None) -> None:
         self.surface = surface
+        self.monitor = monitor
         self.response_id = response_id
         self.http_request = http_request
         self.session = None
@@ -188,14 +251,14 @@ class SafetyTurn:
         self._calls: list[_Call] = []
         self._ready = asyncio.Event()
         self._assessment: dict | None = None
-        if surface.monitor is not None:
+        if monitor is not None:
             headers = http_request.headers
             # BigRabbit's own header too: its DSH plugin already sends it.
             self.session = headers.get("x-br-session") or headers.get("x-bigrabbit-session")
 
     async def stream(self, engine: Any, request_id: int) -> AsyncIterator[Any]:
         """`engine.stream`, withheld to the last token in active mode."""
-        if self.surface.monitor is None:
+        if self.monitor is None:
             async for out in engine.stream(request_id):
                 yield out
             return
@@ -206,7 +269,7 @@ class SafetyTurn:
                     self._settle("halted" if out.finish_reason == "safety_halted" else "pending")
                     raise SafetyStopped(out.safety["error"])
                 self._assessment = out.safety
-            if not self.surface.monitor.active:
+            if not self.monitor.active:
                 yield out
                 continue
             held.append(out)
@@ -218,7 +281,7 @@ class SafetyTurn:
 
     def issue(self, call_id: str, name: str) -> None:
         """Register a call the response is about to publish."""
-        if self.surface.monitor is None:
+        if self.monitor is None:
             return
         call = _Call({
             "request_id": self.response_id, "tool_call_id": call_id, "tool_name": name,
@@ -234,7 +297,7 @@ class SafetyTurn:
     def finish(self) -> None:
         """Close the turn on EVERY exit: a lookup must not wait on a dead stream, and a
         replay that never completed goes back to pending."""
-        if self.surface.monitor is None or self._ready.is_set():
+        if self.monitor is None or self._ready.is_set():
             return
         assessment = self._assessment
         if assessment is not None:

@@ -387,8 +387,13 @@ def build_app(
         if model_dir is not None else None
     )
     ms_index = ModelScopeIndex()
-    if config.safety_config and (pool is not None or config.engine != "mlx"):
-        raise ValueError("safety_config needs engine='mlx' and a single model")
+    # A plan's probes belong to one checkpoint; over a pool only "on" makes sense, where
+    # each model gets the plan bundled for it or none (engine/pool.py, safety_gap).
+    if config.safety_config and (
+        (pool is None and config.engine != "mlx")
+        or (pool is not None and config.safety_config != "on")
+    ):
+        raise ValueError("safety_config needs engine='mlx' and a single model, or 'on' over a model directory")
     if pool is None and config.engine not in ("metal", "mlx"):
         raise ValueError(
             f"engine must be 'metal' or 'mlx'; got {config.engine!r}"
@@ -511,7 +516,7 @@ def build_app(
 
     app = FastAPI(title="BigRabbit for Mac", lifespan=lifespan)
     app.state.engine = async_engine
-    safety = SafetySurface(engine)
+    safety = SafetySurface(engine, pool=pool, requested=config.safety_config, model_name=model_name)
     app.add_exception_handler(SafetyStopped, safety_stopped_response)  # type: ignore[arg-type]
     app.include_router(safety.router())
     app.state.pool = pool
@@ -640,7 +645,7 @@ def build_app(
             prompt, turn = safety.begin(
                 renderer_r, text, params, history=_tool_history(req), known=known_tools,
                 response_id=response_id, http_request=http_request,
-                chat=raw_prompt is None, reasoning=thinking,
+                chat=raw_prompt is None, reasoning=thinking, engine=engine_r,
             )
             n_prompt = len(prompt) if isinstance(prompt, list) else count_tokens(renderer_r, prompt)
             t_submit = time.perf_counter()

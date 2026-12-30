@@ -1,9 +1,11 @@
 {
  "chip": "Apple M1 Max",
+ "chip_name": "Apple M1 Max",
  "cpu_count": 10,
  "gpu_cores": 24,
  "machine": "MacBookPro18,2",
  "memory_bytes": 68719476736,
+ "memory_gb": 64,
  "notes": [],
  "physical_cpus": 10
 }

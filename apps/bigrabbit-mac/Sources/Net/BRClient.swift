@@ -83,22 +83,23 @@ final class BRClient: ObservableObject {
         try await post("/admin/api/global-settings", body: patch)
     }
 
+    /// Whether Safety is on, which models it covers and its recent decisions.
+    func getSafetyStatus() async throws -> SafetyStatusDTO {
+        try await get("/v1/safety/status")
+    }
+
     func getServerInfo() async throws -> ServerInfoDTO {
         try await get("/admin/api/server-info")
     }
 
-    func getUsage(range: String = "today", model: String = "") async throws -> UsageHistoryDTO {
-        try await get(AdminAPI.usage, query: [
-            URLQueryItem(name: "range", value: range),
-            URLQueryItem(name: "model", value: model),
-        ])
+    func getUsage() async throws -> UsageHistoryDTO {
+        try await get(AdminAPI.usage)
     }
 
-    func getStats(scope: String = "session", model: String = "") async throws -> StatsDTO {
-        try await get("/admin/api/stats", query: [
-            URLQueryItem(name: "scope", value: scope),
-            URLQueryItem(name: "model", value: model),
-        ])
+    /// The server keeps one set of counters, from when it started; it has no
+    /// session / all-time split to ask for.
+    func getStats() async throws -> StatsDTO {
+        try await get(AdminAPI.stats)
     }
 
     @discardableResult
@@ -106,30 +107,10 @@ final class BRClient: ObservableObject {
         try await postEmpty(AdminAPI.statsClear)
     }
 
-    @discardableResult
-    func clearAlltimeStats() async throws -> SimpleStatusResponse {
-        try await postEmpty(AdminAPI.statsClearAlltime)
+    /// `lines` is capped by the server at its in-process buffer (2,000).
+    func getLogs(lines: Int = 200) async throws -> LogsDTO {
+        try await get(AdminAPI.logs, query: [URLQueryItem(name: "lines", value: String(lines))])
     }
-
-    @discardableResult
-    func clearSsdCache() async throws -> ClearSsdCacheResponse {
-        try await postEmpty(AdminAPI.ssdCacheClear)
-    }
-
-    @discardableResult
-    func clearHotCache() async throws -> ClearHotCacheResponse {
-        try await postEmpty(AdminAPI.hotCacheClear)
-    }
-
-    func getLogs(lines: Int = 200, file: String? = nil) async throws -> LogsDTO {
-        var q = [URLQueryItem(name: "lines", value: String(lines))]
-        if let file, !file.isEmpty {
-            q.append(URLQueryItem(name: "file", value: file))
-        }
-        return try await get(AdminAPI.logs, query: q)
-    }
-
-    // PR 8 — Models / Profiles / HF
 
     func listModels() async throws -> ListModelsResponse {
         try await get(AdminAPI.models)
@@ -150,11 +131,6 @@ final class BRClient: ObservableObject {
         try await postEmpty(AdminAPI.reloadModels)
     }
 
-    @discardableResult
-    func updateModelSettings(id: String, patch: ModelSettingsPatch) async throws -> SimpleStatusResponse {
-        try await put(AdminAPI.modelSettings(id), body: patch)
-    }
-
     func listModelProfiles(id: String) async throws -> ProfileListResponse {
         try await get(AdminAPI.modelProfiles(id))
     }
@@ -170,35 +146,6 @@ final class BRClient: ObservableObject {
     @discardableResult
     func deleteModelProfile(id: String, name: String) async throws -> DeleteResponse {
         try await delete(AdminAPI.modelProfile(id, name))
-    }
-
-    @discardableResult
-    func applyModelProfile(id: String, name: String) async throws -> ApplyProfileResponse {
-        try await postEmpty(AdminAPI.applyModelProfile(id, name))
-    }
-
-    func listProfileTemplates() async throws -> TemplateListResponse {
-        try await get(AdminAPI.profileTemplates)
-    }
-
-    func createProfileTemplate(body: CreateTemplateRequest) async throws -> CreateTemplateResponse {
-        try await post(AdminAPI.profileTemplates, body: body)
-    }
-
-    func updateProfileTemplate(name: String, body: UpdateTemplateRequest) async throws -> UpdateTemplateResponse {
-        try await put(AdminAPI.profileTemplate(name), body: body)
-    }
-
-    /// Force-refresh the preset bundle from a remote service (via the server proxy
-    /// at `/api/presets/refresh`). Callers cache the result on disk; the
-    /// `PresetBundleStore` is the single in-app consumer.
-    func refreshPresetBundle() async throws -> PresetBundleDTO {
-        try await postEmpty(AdminAPI.presetsRefresh)
-    }
-
-    @discardableResult
-    func deleteProfileTemplate(name: String) async throws -> DeleteResponse {
-        try await delete(AdminAPI.profileTemplate(name))
     }
 
     func listHFTasks() async throws -> HFTaskListResponse {
@@ -341,97 +288,9 @@ final class BRClient: ObservableObject {
 
     // PR 9 — Security
 
-    @discardableResult
-    func setupApiKey(_ key: String, confirm: String) async throws -> SimpleStatusResponse {
-        try await post(AdminAPI.setupApiKey, body: SetupApiKeyRequest(
-            apiKey: key, apiKeyConfirm: confirm
-        ))
-    }
-
-    @discardableResult
-    func createSubKey(key: String, name: String) async throws -> CreateSubKeyResponse {
-        try await post(AdminAPI.subKeys, body: CreateSubKeyRequest(key: key, name: name))
-    }
-
-    @discardableResult
-    func deleteSubKey(key: String) async throws -> SimpleStatusResponse {
-        try await deleteWithBody(AdminAPI.subKeys, body: DeleteSubKeyRequest(key: key))
-    }
-
     // PR 12 — oQ Quantization
 
-    /// List quantizable source models + every on-disk model (sensitivity picker).
-    func listOQModels() async throws -> OQModelsResponse {
-        try await get(AdminAPI.oqModels)
-    }
-
-    /// Server-side precise estimate of effective bpw + output size for a
-    /// given source model at the chosen oQ level. Result is cheap (no
-    /// quantization happens); the screen debounces calls at ~300 ms.
-    func estimateOQ(
-        modelPath: String,
-        oqLevel: Double,
-        preserveMtp: Bool = false
-    ) async throws -> OQEstimateResponse {
-        // `oq_level` accepts ints and fractional levels. Send it without a
-        // trailing `.0` so the server parses an int when the user picked one.
-        let levelStr: String = (oqLevel.rounded() == oqLevel)
-            ? String(Int(oqLevel))
-            : String(oqLevel)
-        return try await get(AdminAPI.oqEstimate, query: [
-            URLQueryItem(name: "model_path", value: modelPath),
-            URLQueryItem(name: "oq_level", value: levelStr),
-            URLQueryItem(name: "preserve_mtp", value: preserveMtp ? "true" : "false"),
-        ])
-    }
-
-    @discardableResult
-    func startOQQuantization(_ body: OQStartRequest) async throws -> OQStartResponse {
-        try await post(AdminAPI.oqStart, body: body)
-    }
-
-    func listOQTasks() async throws -> OQTasksResponse {
-        try await get(AdminAPI.oqTasks)
-    }
-
-    @discardableResult
-    func cancelOQTask(taskId: String) async throws -> SimpleStatusResponse {
-        try await postEmpty(AdminAPI.oqCancel(taskId))
-    }
-
-    @discardableResult
-    func removeOQTask(taskId: String) async throws -> SimpleStatusResponse {
-        try await delete(AdminAPI.oqTask(taskId))
-    }
-
     // PR 13 — HF Upload (merged into QuantizationScreen)
-
-    func validateHFUploadToken(hfToken: String) async throws -> HFValidateTokenResponse {
-        try await post(AdminAPI.uploadValidateToken, body: HFValidateTokenRequest(hfToken: hfToken))
-    }
-
-    func listHFUploadModels() async throws -> HFUploadModelsResponse {
-        try await get(AdminAPI.uploadModels)
-    }
-
-    @discardableResult
-    func startHFUpload(_ body: HFUploadStartRequest) async throws -> HFUploadStartResponse {
-        try await post(AdminAPI.uploadStart, body: body)
-    }
-
-    func listHFUploadTasks() async throws -> HFUploadTasksResponse {
-        try await get(AdminAPI.uploadTasks)
-    }
-
-    @discardableResult
-    func cancelHFUploadTask(taskId: String) async throws -> SimpleStatusResponse {
-        try await postEmpty(AdminAPI.uploadCancel(taskId))
-    }
-
-    @discardableResult
-    func removeHFUploadTask(taskId: String) async throws -> SimpleStatusResponse {
-        try await delete(AdminAPI.uploadTask(taskId))
-    }
 
     // PR 13 — Throughput bench
 
@@ -451,50 +310,6 @@ final class BRClient: ObservableObject {
     @discardableResult
     func cancelBench(benchId: String) async throws -> BenchCancelResponse {
         try await postEmpty(AdminAPI.benchCancel(benchId))
-    }
-
-    @discardableResult
-    func startANETuning(_ body: ANETuningStartRequest) async throws -> ANETuningStartResponse {
-        try await post(AdminAPI.aneTuneStart, body: body)
-    }
-
-    func getANETuningResults(tuningId: String) async throws -> ANETuningStatusResponse {
-        try await get(AdminAPI.aneTuneResults(tuningId))
-    }
-
-    @discardableResult
-    func cancelANETuning(tuningId: String) async throws -> ANETuningCancelResponse {
-        try await postEmpty(AdminAPI.aneTuneCancel(tuningId))
-    }
-
-    // PR 13 — Accuracy bench
-
-    @discardableResult
-    func addAccuracyQueue(_ body: AccuracyQueueAddRequest) async throws -> AccuracyQueueStatus {
-        try await post(AdminAPI.accuracyQueueAdd, body: body)
-    }
-
-    func getAccuracyQueueStatus() async throws -> AccuracyQueueStatus {
-        try await get(AdminAPI.accuracyQueueStatus)
-    }
-
-    @discardableResult
-    func removeAccuracyQueue(index: Int) async throws -> AccuracyQueueStatus {
-        try await delete(AdminAPI.accuracyQueueRemove(index))
-    }
-
-    func listAccuracyResults() async throws -> AccuracyResultsResponse {
-        try await get(AdminAPI.accuracyResults)
-    }
-
-    @discardableResult
-    func resetAccuracyResults() async throws -> SimpleStatusResponse {
-        try await postEmpty(AdminAPI.accuracyReset)
-    }
-
-    @discardableResult
-    func cancelAccuracyBench() async throws -> SimpleStatusResponse {
-        try await postEmpty(AdminAPI.accuracyCancel)
     }
 
     // Context bench
@@ -535,14 +350,6 @@ final class BRClient: ObservableObject {
 
     private func delete<T: Decodable>(_ path: String) async throws -> T {
         try await request("DELETE", path: path, body: nil)
-    }
-
-    /// DELETE with a JSON body. The /admin/api/sub-keys endpoint is the
-    /// only caller — the server reads `key` from the request body rather
-    /// than the URL.
-    private func deleteWithBody<U: Encodable, T: Decodable>(_ path: String, body: U) async throws -> T {
-        let data = try encoder.encode(body)
-        return try await request("DELETE", path: path, body: data)
     }
 
     private func request<T: Decodable>(
