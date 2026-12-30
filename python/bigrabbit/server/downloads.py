@@ -214,7 +214,9 @@ class Task:
             "task_id": self.task_id,
             "repo_id": self.repo_id,
             "status": self.status,
-            "progress": self.progress,
+            # A percentage, which is what both clients print and draw: the app's
+            # row read "0%" for a whole download when this was the 0-1 ratio.
+            "progress": round(self.progress * 100, 1),
             "total_size": self.total_size,
             "downloaded_size": self.downloaded_size,
             "error": self.error,
@@ -761,12 +763,29 @@ def _make_tqdm(task: Task) -> type:
     except ImportError:  # pragma: no cover - hub always brings tqdm
         from tqdm import tqdm as _base  # type: ignore[no-redef]
 
+    # snapshot_download makes three bars of this class: files fetched, bytes received
+    # and bytes written. Adding all three reached 100% with half the download to come.
+    # Neither byte bar alone will do: bytes written arrive in a few lumps (most of a file
+    # at its end), and bytes received leave out what an interrupted download already has
+    # on disk and what the Hub's chunk store did not need to send. So: the larger of the
+    # two, which moves steadily and ends at the total.
+    counted = {"received": 0, "written": 0}
+
     class _TaskTqdm(_base):  # type: ignore[misc, valid-type]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self._kind = None
+            if kwargs.get("unit") == "B":
+                received = str(kwargs.get("desc") or "").startswith("Downloading")
+                self._kind = "received" if received else "written"
+            super().__init__(*args, **kwargs)
+
         def update(self, n: int | None = 1) -> Any:
             if task._cancel.is_set():
                 raise _Cancelled(task.task_id)
-            if n:
-                task.downloaded_size += int(n)
+            kind = getattr(self, "_kind", None)
+            if n and kind:
+                counted[kind] += int(n)
+                task.downloaded_size = max(task.downloaded_size, *counted.values())
             return super().update(n)
 
     return _TaskTqdm
