@@ -459,6 +459,9 @@ class ModelPool:
                 logger.info(
                     "pool: %s loading with measured n_ctx=%d", entry.model_id, override
                 )
+            elif config.n_ctx_auto and (auto := default_ctx(entry)) != config.n_ctx:
+                config = dataclasses.replace(config, n_ctx=auto)
+                logger.info("pool: %s loading with a default n_ctx=%d", entry.model_id, auto)
         else:
             logger.info(
                 "pool: %s loading at an explicit n_ctx=%d", entry.model_id, config.n_ctx
@@ -570,6 +573,21 @@ def native_ctx_of(engine: Any) -> int | None:
     return value if value > 0 else None
 
 
+#: The context an MLX model gets when nobody chose one. An MLX context is a limit, not
+#: an allocation (the KV cache grows with the prompt), so the old 4096 bought nothing
+#: and refused any prompt a coding agent sends. Larger is the Context benchmark's to
+#: find: it measures what the machine holds and stores it per model.
+DEFAULT_MLX_CTX = 32768
+
+
+def default_ctx(entry: ModelEntry, fallback: int = 4096) -> int:
+    """The context to load `entry` with when none was asked for or measured."""
+    if entry.kind != "mlx":
+        return fallback  # Metal allocates its KV cache for the whole context up front
+    native = _native_ctx_from_config(entry.path)
+    return min(native, DEFAULT_MLX_CTX) if native else DEFAULT_MLX_CTX
+
+
 def _native_ctx_from_config(path: Path) -> int | None:
     """`max_position_embeddings` from an MLX model's `config.json`.
 
@@ -583,10 +601,12 @@ def _native_ctx_from_config(path: Path) -> int | None:
             cfg = json.load(fh)
     except Exception:  # noqa: BLE001 - absent or malformed config: unknown, not fatal
         return None
-    for key in ("max_position_embeddings", "max_sequence_length", "n_positions"):
-        value = cfg.get(key)
-        if isinstance(value, int) and value > 0:
-            return value
+    # Multimodal checkpoints (Qwen4) keep the text model's settings one level down.
+    for section in (cfg, cfg.get("text_config") if isinstance(cfg.get("text_config"), dict) else {}):
+        for key in ("max_position_embeddings", "max_sequence_length", "n_positions"):
+            value = section.get(key)
+            if isinstance(value, int) and value > 0:
+                return value
     return None
 
 

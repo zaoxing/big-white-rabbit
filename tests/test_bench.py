@@ -157,8 +157,8 @@ def test_every_request_is_released():
         started = runner.start("m", prompt_lengths=[8], batch_sizes=[3],
                                generation_length=2)
         await _drain(runner, started["bench_id"])
-        # One single plus a batch of three.
-        assert engine.released == engine.submitted == 4
+        # The warm-up, one single and a batch of three.
+        assert engine.released == engine.submitted == 5
 
     _run(main())
 
@@ -404,7 +404,7 @@ def test_a_failed_batch_row_releases_the_bracket_only_after_its_siblings_drain()
     still streaming, so the bracket was released with live requests on the
     engine and every one of them ran unprotected."""
     async def main():
-        engine = _NthSubmitRaises(5, tokens=20, delay=0.005)
+        engine = _NthSubmitRaises(6, tokens=20, delay=0.005)
         at_finish = []
 
         def finished(model_id):
@@ -416,10 +416,67 @@ def test_a_failed_batch_row_releases_the_bracket_only_after_its_siblings_drain()
         body = await _drain_any(runner, started["bench_id"])
         assert body["status"] == "failed"
         assert body["error"] == "HTTPException: 503: boom"
-        # The single row brackets first and on its own. The batch's
-        # failing submit never handed back a request, so the other seven
-        # are what must have drained by the time its bracket goes:
-        # nothing live, and every handed-out request released.
-        assert at_finish == [(0, 1, 1), (0, 9, 8)]
+        # The warm-up and the single row each bracket first and on their own.
+        # The batch's failing submit never handed back a request, so the
+        # other seven are what must have drained by the time its bracket
+        # goes: nothing live, and every handed-out request released.
+        assert at_finish == [(0, 1, 1), (0, 2, 2), (0, 10, 9)]
+
+    _run(main())
+
+
+def test_a_length_the_context_cannot_hold_is_a_row_that_says_so():
+    """The engine's own refusal reached the screen as "HTTPException 400 prompt is 8192
+    tokens, capacity is 4096". The row now says what does not fit and what to do."""
+    import types
+
+    async def main():
+        engine = _StubEngine()
+        engine.config = types.SimpleNamespace(n_ctx=4096)
+        runner = BenchRunner(_resolver(engine))
+        started = runner.start("m", prompt_lengths=[1024, 8192], batch_sizes=[1], generation_length=128)
+        body = await _drain(runner, started["bench_id"])
+        assert body["status"] == "completed"
+        by_length = {r["pp"]: r for r in body["results"]}
+        assert by_length[1024]["error"] is None and by_length[1024]["tg_tps"] is not None
+        assert "8192 prompt + 128 generated" in by_length[8192]["error"]
+        assert "loaded with 4096" in by_length[8192]["error"] and by_length[8192]["tg_tps"] is None
+        assert engine.submitted == 2  # the warm-up and one row: the one that cannot fit was never sent
+
+    _run(main())
+
+
+def test_a_run_warms_the_model_and_gives_every_row_a_prompt_of_its_own():
+    """The first request after a load is slow in ways no later one is, so one untimed
+    request goes first. And no two prompts may share a beginning, or a prefix cache
+    answers for the prefill being measured."""
+    seen = []
+
+    class Recording(_StubEngine):
+        async def submit(self, prompt, params):
+            seen.append((prompt, params.max_tokens))
+            return await super().submit(prompt, params)
+
+    async def main():
+        runner = BenchRunner(_resolver(Recording()))
+        for _ in range(2):
+            started = runner.start("m", prompt_lengths=[8, 16], batch_sizes=[1], generation_length=4)
+            body = await _drain(runner, started["bench_id"])
+            assert [r["pp"] for r in body["results"]] == [8, 16]  # the warm-up is not a row
+
+    _run(main())
+    assert [n for _, n in seen] == [4, 4, 4] * 2 and len(seen) == 6
+    starts = [prompt.split()[0] for prompt, _ in seen]
+    assert len(set(starts)) == 6, "every prompt begins differently"
+
+
+def test_generation_rate_runs_from_the_first_token_to_the_last():
+    """Five tokens 10 ms apart are four intervals: 100 tokens a second, not 125."""
+    async def main():
+        runner = BenchRunner(_resolver(_StubEngine(tokens=5, delay=0.01)))
+        started = runner.start("m", prompt_lengths=[8], batch_sizes=[1], generation_length=5)
+        r = (await _drain(runner, started["bench_id"]))["results"][0]
+        assert r["gen_tps"] == pytest.approx(1000 / r["tpot_ms"], rel=1e-6)
+        assert 60 < r["gen_tps"] < 105
 
     _run(main())

@@ -43,6 +43,7 @@ def serve(
     port: int = 1919,
     n_gpu_layers: int = -1,
     n_ctx: int = 4096,
+    n_ctx_auto: bool = False,
     n_batch: int = 512,
     n_ubatch: int | None = None,
     n_seq_max: int = 8,
@@ -85,6 +86,7 @@ def serve(
 
     config = EngineConfig(
         n_ctx=n_ctx,
+        n_ctx_auto=n_ctx_auto,
         n_batch=n_batch,
         n_ubatch=n_ubatch if n_ubatch is not None else n_batch,
         n_seq_max=n_seq_max,

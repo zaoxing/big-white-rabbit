@@ -123,6 +123,16 @@ def test_draft_model_disables_spec_with_warning(monkeypatch, rootdir, capsys, me
     assert "speculation" in capsys.readouterr().err.lower()
 
 
+def test_a_model_directory_without_a_context_asks_for_one_per_model(monkeypatch, rootdir, tmp_path):
+    """What the Mac app runs: `serve --model-dir DIR --host H --port P`."""
+    rc, kw = _serve_kwargs(monkeypatch, ["--model-dir", str(tmp_path)])
+    assert rc == 0 and kw["n_ctx_auto"] is True
+    rc, kw = _serve_kwargs(monkeypatch, ["--model-dir", str(tmp_path), "--ctx-size", "8192"])
+    assert rc == 0 and kw["n_ctx_auto"] is False and kw["n_ctx"] == 8192
+    rc, kw = _serve_kwargs(monkeypatch, ["-m", str(tmp_path), "--engine", "mlx"])
+    assert rc == 0 and kw["n_ctx_auto"] is False
+
+
 def test_unknown_recipe_key_rejected(monkeypatch, rootdir, tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps({"model": "m", "n_ctx": 1024, "bogus_knob": 1}))

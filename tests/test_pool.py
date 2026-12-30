@@ -7,6 +7,7 @@ under test, and loading real 18 GiB weights would make it untestable.
 from __future__ import annotations
 
 import asyncio
+import json
 
 import bigrabbit.engine.pool as pool_module
 import pytest
@@ -401,6 +402,33 @@ def test_a_model_without_an_override_loads_at_the_shared_config(tmp_path, monkey
     p, seen = _ctx_pool(tmp_path, monkeypatch)
     asyncio.run(p.acquire("a"))
     assert seen == [4096]
+
+
+def test_with_no_context_asked_for_an_mlx_model_gets_one_sized_for_it(tmp_path, monkeypatch):
+    """The app serves a directory and names no context. 4096, the GGUF default, refused
+    every prompt a coding agent sends; an MLX context is a limit, not an allocation."""
+    import dataclasses
+
+    from bigrabbit.engine import pool as pool_module
+
+    for name, config in (("small", {"max_position_embeddings": 8192}),
+                         ("nested", {"text_config": {"max_position_embeddings": 262144}}),
+                         ("unknown", {})):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "config.json").write_text(json.dumps(config))
+    (tmp_path / "file.gguf").write_bytes(b"GGUF")
+    p, seen = _ctx_pool(tmp_path, monkeypatch, models=())
+    p.config = dataclasses.replace(p.config, n_ctx_auto=True)
+    p.rescan()
+    for name in ("small", "nested", "unknown", "file"):
+        asyncio.run(p.acquire(name))
+    # its own limit; the cap; the cap when the limit is unknown; a GGUF keeps the shared one
+    assert seen == [8192, pool_module.DEFAULT_MLX_CTX, pool_module.DEFAULT_MLX_CTX, 4096]
+    # A measured context still wins, and without the flag nothing changes.
+    p.set_ctx_override("small", 2048)
+    asyncio.run(p.unload("small"))
+    asyncio.run(p.acquire("small"))
+    assert seen[-1] == 2048
 
 
 def test_an_override_is_what_the_next_load_uses(tmp_path, monkeypatch):
