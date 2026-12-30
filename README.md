@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/bigrabbit-logo.png" width="220" alt="BigRabbit"></p>
+<p align="center"><img src="assets/bigrabbit-logo.png" width="220" alt="BigRabbit"></p>
 
 # BigRabbit for Mac
 
