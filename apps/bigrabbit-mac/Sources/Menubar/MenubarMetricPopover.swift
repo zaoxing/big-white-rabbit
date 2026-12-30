@@ -99,15 +99,6 @@ struct MetricPopoverView: View {
                 comment: "Note in a menubar metric popover while the server is not running"
             )
         }
-        if kind == .live, store.rates[.live] == nil {
-            // The server answers but /admin/api/activity does not — the
-            // admin API key is missing or rejected.
-            return String(
-                localized: "menubar.metric.live_unavailable",
-                defaultValue: "Set an API key to enable live activity",
-                comment: "Note in the LIV popover when live stats need admin authentication"
-            )
-        }
         return nil
     }
 
@@ -157,23 +148,11 @@ struct MetricPopoverView: View {
 extension MenubarMetricsStore.Kind {
     var displayName: String {
         switch self {
-        case .live:
-            return String(
-                localized: "menubar.metric.title.live",
-                defaultValue: "Live Activity",
-                comment: "Popover title for the live-throughput menubar item"
-            )
         case .average:
             return String(
                 localized: "menubar.metric.title.average",
                 defaultValue: "Average Session",
                 comment: "Popover title for the session-average menubar item"
-            )
-        case .alltime:
-            return String(
-                localized: "menubar.metric.title.alltime",
-                defaultValue: "All Time",
-                comment: "Popover title for the all-time-average menubar item"
             )
         }
     }

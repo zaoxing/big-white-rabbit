@@ -51,9 +51,7 @@ final class ModelsScreenSortingTests: XCTestCase {
             estimatedSizeFormatted: nil,
             actualSize: nil,
             actualSizeFormatted: nil,
-            pinned: nil,
             isDefault: nil,
-            isFavorite: nil,
             engineType: nil,
             modelType: nil,
             configModelType: nil,
@@ -68,8 +66,7 @@ final class ModelsScreenSortingTests: XCTestCase {
             qwen4PleSsdOffloadForced: nil,
             qwen4PleResidentBytes: nil,
             qwen4PleMmapBytes: nil,
-            virtual: nil,
-            settings: nil
+            virtual: nil
         )
     }
 }

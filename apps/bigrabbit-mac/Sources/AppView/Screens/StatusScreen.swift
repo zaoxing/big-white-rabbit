@@ -2,9 +2,14 @@
 //   • ServerHeroCard (the same card the Server screen mounts; defined in
 //     ServerScreen.swift)
 //   • Serving Stats — prefill/cache tiles + average speed from /admin/api/stats
-//   • System — slice of /admin/api/global-settings + uptime from /api/stats
-//   • Updates — release check status + auto-check/auto-notify prefs
+//   • Usage — per-model totals from /admin/api/usage
 //   • Active Now — active_models slice from /api/stats
+//   • System — model memory + uptime from /api/stats, RAM and thermal state
+//     read locally
+//   • Updates — release check status + auto-check/auto-notify prefs
+//
+// Every figure from the server counts from when it started: it keeps no
+// stats database, so there is one set of counters and one way to clear it.
 //
 // Polling is on-screen-only: a 5s timer ticks while the view is visible.
 
@@ -15,8 +20,6 @@ struct StatusScreen: View {
     @State private var vm = StatusScreenVM()
 
     @State private var showingClearStatsConfirm = false
-    @State private var showingClearSsdCacheConfirm = false
-    @State private var showingClearHotCacheConfirm = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -29,31 +32,17 @@ struct StatusScreen: View {
             SectionHeader(String(localized: "status.session_stats",
                                   defaultValue: "Serving Stats",
                                   comment: "Section header for the serving stats tiles")) {
-                HStack(spacing: 10) {
-                    Segmented(selection: $vm.scope, options: [
-                        ("session", String(localized: "status.scope.session",
-                                            defaultValue: "Session",
-                                            comment: "Segmented control option: session-scope stats")),
-                        ("alltime", String(localized: "status.scope.alltime",
-                                            defaultValue: "All Time",
-                                            comment: "Segmented control option: all-time stats")),
-                    ])
-                    Button {
-                        showingClearStatsConfirm = true
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .buttonStyle(.br(.plain, size: .small))
-                    .help(vm.scope == "alltime"
-                          ? String(localized: "status.clear.alltime.help",
-                                   defaultValue: "Clear all-time stats",
-                                   comment: "Tooltip on the clear button when all-time scope is selected")
-                          : String(localized: "status.clear.session.help",
-                                   defaultValue: "Clear session stats",
-                                   comment: "Tooltip on the clear button when session scope is selected"))
-                    .disabled(vm.stats == nil)
+                Button {
+                    showingClearStatsConfirm = true
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11, weight: .semibold))
                 }
+                .buttonStyle(.br(.plain, size: .small))
+                .help(String(localized: "status.clear.help",
+                             defaultValue: "Clear stats",
+                             comment: "Tooltip on the button that resets the serving stats"))
+                .disabled(vm.stats == nil)
             }
             StatTilesRow(stats: vm.stats)
 
@@ -74,26 +63,20 @@ struct StatusScreen: View {
                                   comment: "Section header for system status rows"),
                           subtitle: vm.systemSubtitle)
             ListGroup {
-                Row(label: String(localized: "status.row.gpu_memory",
-                                  defaultValue: "GPU Wired Memory",
-                                  comment: "Row label for GPU wired memory")) {
-                    GpuMemoryTrailing(stats: vm.stats)
+                Row(
+                    label: String(localized: "status.row.model_memory",
+                                  defaultValue: "Model Memory",
+                                  comment: "Row label for the memory held by loaded model weights"),
+                    sublabel: String(localized: "status.row.model_memory.sub",
+                                     defaultValue: "Loaded model weights · of the memory budget",
+                                     comment: "Sublabel for the model memory row: loaded weights against the budget for them")
+                ) {
+                    ModelMemoryTrailing(memory: vm.stats?.memory)
                 }
                 Row(label: String(localized: "status.row.system_ram",
                                   defaultValue: "System RAM",
                                   comment: "Row label for system RAM")) {
                     SystemRamTrailing(metrics: vm.metrics)
-                }
-                Row(
-                    label: String(localized: "status.row.gpu_utilization",
-                                  defaultValue: "GPU Utilization",
-                                  comment: "Row label for GPU utilization"),
-                    sublabel: String(localized: "status.row.gpu_utilization.sub",
-                                     defaultValue: "Approximate · active request load",
-                                     comment: "Sublabel for GPU utilization row")
-                ) {
-                    Text(vm.gpuUtilizationText)
-                        .font(.brMono(12))
                 }
                 Row(label: String(localized: "status.row.thermal_state",
                                   defaultValue: "Thermal State",
@@ -116,12 +99,6 @@ struct StatusScreen: View {
                 }
             }
 
-            RuntimeCacheSection(
-                cache: vm.stats?.runtimeCache,
-                onClearSsdTap: { showingClearSsdCacheConfirm = true },
-                onClearHotTap: { showingClearHotCacheConfirm = true }
-            )
-
             SectionHeader(String(localized: "status.updates.title",
                                   defaultValue: "Updates",
                                   comment: "Section header for the updates section"))
@@ -129,18 +106,14 @@ struct StatusScreen: View {
 
             FooterBar(error: vm.lastError)
         }
-        .task(id: vm.scope) {
+        .task {
             await vm.start(client: services.client)
         }
         .onDisappear { vm.stop() }
         .confirmationDialog(
-            vm.scope == "alltime"
-                ? String(localized: "status.confirm.clear_alltime",
-                         defaultValue: "Clear all-time stats? This cannot be undone.",
-                         comment: "Confirmation dialog title for clearing all-time stats")
-                : String(localized: "status.confirm.clear_session",
-                         defaultValue: "Clear session stats?",
-                         comment: "Confirmation dialog title for clearing session stats"),
+            String(localized: "status.confirm.clear",
+                   defaultValue: "Clear the serving stats? Usage figures reset too.",
+                   comment: "Confirmation dialog title for resetting the serving stats and usage figures"),
             isPresented: $showingClearStatsConfirm,
             titleVisibility: .visible
         ) {
@@ -155,173 +128,7 @@ struct StatusScreen: View {
                           comment: "Common cancel button label"),
                    role: .cancel) {}
         }
-        .confirmationDialog(
-            String(localized: "status.confirm.clear_ssd",
-                   defaultValue: "Clear all SSD cache files? Loaded models will rebuild their KV cache on next prefill.",
-                   comment: "Confirmation dialog title for clearing the SSD KV cache"),
-            isPresented: $showingClearSsdCacheConfirm,
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "status.confirm.clear_button",
-                          defaultValue: "Clear",
-                          comment: "Destructive clear button inside stats clear confirmation dialogs"),
-                   role: .destructive) {
-                Task { await vm.clearSsdCache() }
-            }
-            Button(String(localized: "common.cancel",
-                          defaultValue: "Cancel",
-                          comment: "Common cancel button label"),
-                   role: .cancel) {}
-        }
-        .confirmationDialog(
-            String(localized: "status.confirm.clear_hot",
-                   defaultValue: "Clear the in-memory KV cache for all loaded models? Subsequent requests will re-fault from SSD or recompute.",
-                   comment: "Confirmation dialog title for clearing the hot (memory) KV cache"),
-            isPresented: $showingClearHotCacheConfirm,
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "status.confirm.clear_button",
-                          defaultValue: "Clear",
-                          comment: "Destructive clear button inside stats clear confirmation dialogs"),
-                   role: .destructive) {
-                Task { await vm.clearHotCache() }
-            }
-            Button(String(localized: "common.cancel",
-                          defaultValue: "Cancel",
-                          comment: "Common cancel button label"),
-                   role: .cancel) {}
-        }
     }
-}
-
-// MARK: - Runtime Cache section
-
-/// Two-tier KV cache observability — memory (hot) tier + on-disk (SSD)
-/// tier. Mirrors HTML _status.html's "Runtime Cache Observability"
-/// panel. The memory tier rows hide when `hot_cache_max_bytes == 0`,
-/// which signals the memory tier is disabled for the current run.
-private struct RuntimeCacheSection: View {
-    let cache: StatsDTO.RuntimeCacheDTO?
-    let onClearSsdTap: () -> Void
-    let onClearHotTap: () -> Void
-
-    @Environment(\.brTheme) private var theme
-
-    private var hotTierEnabled: Bool {
-        (cache?.hotCacheMaxBytes ?? 0) > 0
-    }
-
-    var body: some View {
-        SectionHeader(String(localized: "status.section.runtime_cache",
-                              defaultValue: "Runtime Cache",
-                              comment: "Section header for the runtime cache observability panel"),
-                      subtitle: subtitleText)
-        ListGroup {
-            if hotTierEnabled {
-                Row(label: String(localized: "status.runtime_cache.memory",
-                                  defaultValue: "Memory Cache",
-                                  comment: "Row label for the in-memory (hot) KV cache size gauge")) {
-                    Text(memoryGaugeText)
-                        .font(.brMono(12))
-                }
-                Row(label: String(localized: "status.runtime_cache.memory_entries",
-                                  defaultValue: "Memory Entries",
-                                  comment: "Row label for the number of in-memory KV cache entries")) {
-                    Text(memoryEntriesText)
-                        .font(.brMono(12))
-                }
-            }
-            Row(label: String(localized: "status.runtime_cache.files",
-                              defaultValue: "Cache Files",
-                              comment: "Row label for cache file count")) {
-                Text(fileCountText)
-                    .font(.brMono(12))
-            }
-            Row(label: String(localized: "status.runtime_cache.size",
-                              defaultValue: "Total Size",
-                              comment: "Row label for total cache size on disk")) {
-                Text(sizeText)
-                    .font(.brMono(12))
-            }
-            if let dir = cache?.ssdCacheDir, !dir.isEmpty {
-                Row(label: String(localized: "status.runtime_cache.location",
-                                  defaultValue: "Location",
-                                  comment: "Row label for the SSD cache directory path")) {
-                    Text(dir)
-                        .font(.brMono(11))
-                        .foregroundStyle(theme.textSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: 280, alignment: .trailing)
-                        .help(dir)
-                }
-            }
-            FreeRow(isLast: true) {
-                HStack(spacing: 8) {
-                    Spacer()
-                    if hotTierEnabled {
-                        Button(String(localized: "status.runtime_cache.clear_hot",
-                                      defaultValue: "Clear Memory Cache",
-                                      comment: "Destructive button to clear the in-memory KV cache"),
-                               action: onClearHotTap)
-                            .buttonStyle(.br(.destructive, size: .small))
-                            .disabled((cache?.hotCacheEntries ?? 0) == 0)
-                    }
-                    Button(String(localized: "status.runtime_cache.clear_ssd",
-                                  defaultValue: "Clear SSD Cache",
-                                  comment: "Destructive button to clear all SSD cache files"),
-                           action: onClearSsdTap)
-                        .buttonStyle(.br(.destructive, size: .small))
-                        .disabled((cache?.totalNumFiles ?? 0) == 0)
-                }
-            }
-        }
-    }
-
-    private var memoryGaugeText: String {
-        let used = cache?.hotCacheSizeBytes ?? 0
-        let cap = cache?.hotCacheMaxBytes ?? 0
-        return "\(formatByteCount(used)) / \(formatByteCount(cap))"
-    }
-
-    private var memoryEntriesText: String {
-        let n = cache?.hotCacheEntries ?? 0
-        return String(localized: "status.runtime_cache.memory_entries.count",
-                      defaultValue: "Entries: \(n)",
-                      comment: "Memory cache entry count; placeholder is the number of entries")
-    }
-
-    private var fileCountText: String {
-        guard let n = cache?.totalNumFiles else { return "—" }
-        return String(localized: "status.runtime_cache.file_count.count",
-                      defaultValue: "Files: \(n)",
-                      comment: "Cache file count; placeholder is the number of files")
-    }
-
-    private var sizeText: String {
-        guard let bytes = cache?.totalSizeBytes else { return "—" }
-        return formatByteCount(bytes)
-    }
-
-    private var subtitleText: String? {
-        guard let cache else { return nil }
-        let blocks = cache.effectiveBlockSizes ?? []
-        guard !blocks.isEmpty else { return nil }
-        let list = blocks.map(String.init).joined(separator: " · ")
-        return String(localized: "status.runtime_cache.block_size",
-                      defaultValue: "Block size · \(list)",
-                      comment: "Subtitle showing the effective KV cache block sizes; placeholder is a separator-joined list of numbers")
-    }
-}
-
-/// Bytes → human-readable string. Mirrors `formatByteCount` in
-/// `bigrabbit/admin/static/js/dashboard.js` — 1024-scaled, one decimal place.
-private func formatByteCount(_ bytes: Int64) -> String {
-    let b = Double(max(0, bytes))
-    if b >= 1024 * 1024 * 1024 { return String(format: "%.1f GB", b / (1024 * 1024 * 1024)) }
-    if b >= 1024 * 1024        { return String(format: "%.1f MB", b / (1024 * 1024)) }
-    if b >= 1024               { return String(format: "%.1f KB", b / 1024) }
-    return "\(Int(b.rounded())) B"
 }
 
 // MARK: - Stat tiles
@@ -347,7 +154,7 @@ private struct StatTilesRow: View {
                 label: String(localized: "status.tile.cache_efficiency",
                               defaultValue: "Cache Efficiency",
                               comment: "Stat tile label for cache efficiency percentage"),
-                value: stats.map { String(format: "%.1f%%", $0.cacheEfficiency) } ?? "—"
+                value: stats.map { StatusScreenVM.cacheEfficiencyText($0.cacheEfficiency) } ?? "—"
             )
         }
         .padding(.horizontal, 14)
@@ -428,37 +235,19 @@ private struct AverageSpeedTilesRow: View {
 
 // MARK: - System rows
 
-private struct GpuMemoryTrailing: View {
-    let stats: StatsDTO?
+private struct ModelMemoryTrailing: View {
+    let memory: StatsDTO.MemoryDTO?
     @Environment(\.brTheme) private var theme
 
     var body: some View {
-        let used = stats?.activeModels.modelMemoryUsed
-        let max = stats?.activeModels.modelMemoryMax
         HStack(spacing: 10) {
-            ProgressBar(progress: progress, tint: theme.blueDot)
+            ProgressBar(progress: StatusScreenVM.modelMemoryProgress(memory), tint: theme.blueDot)
                 .frame(width: 140)
-            Text(labelText(used: used, max: max))
+            Text(StatusScreenVM.modelMemoryText(memory))
                 .font(.brMono(11))
                 .foregroundStyle(theme.textSecondary)
                 .frame(minWidth: 110, alignment: .trailing)
         }
-    }
-
-    private var progress: Double {
-        guard
-            let used = stats?.activeModels.modelMemoryUsed,
-            let max = stats?.activeModels.modelMemoryMax,
-            max > 0
-        else { return 0 }
-        return Double(used) / Double(max)
-    }
-
-    private func labelText(used: Int64?, max: Int64?) -> String {
-        guard let used, let max else { return "—" }
-        let u = SystemMetricsPoller.formatBytesAsGB(UInt64(Swift.max(0, used)))
-        let m = SystemMetricsPoller.formatBytesAsGB(UInt64(Swift.max(0, max)))
-        return "\(u) / \(m) GB"
     }
 }
 
@@ -554,21 +343,16 @@ private struct ActiveNowList: View {
         }
     }
 
+    /// Requests the model is serving right now. The server reports one
+    /// count per loaded model and has no separate waiting state.
     @ViewBuilder
     private func modelStateBadge(for model: StatsDTO.ActiveModelDTO) -> some View {
-        if model.isLoading == true {
-            StatusPill(status: .starting)
-        } else if (model.activeRequests ?? 0) > 0 {
+        let inFlight = model.inFlight ?? 0
+        if inFlight > 0 {
             StatusPill(status: .custom(color: theme.greenDot,
-                                        label: String(localized: "status.active_now.badge.generating",
-                                                      defaultValue: "Generating",
-                                                      comment: "Active Now badge: model currently generating tokens"),
-                                        fillBg: true))
-        } else if (model.waitingRequests ?? 0) > 0 {
-            StatusPill(status: .custom(color: theme.amberDot,
-                                        label: String(localized: "status.active_now.badge.waiting",
-                                                      defaultValue: "Waiting",
-                                                      comment: "Active Now badge: model has queued requests"),
+                                        label: String(localized: "status.active_now.badge.in_flight",
+                                                      defaultValue: "In flight: \(inFlight)",
+                                                      comment: "Active Now badge: number of requests the model is serving right now; placeholder is the count"),
                                         fillBg: true))
         } else {
             StatusPill(status: .custom(color: theme.textTertiary,

@@ -11,20 +11,14 @@ struct AppearanceScreen: View {
     private var refreshInterval = 1.0
     @AppStorage(MenubarMetricPrefs.showDockIconKey)
     private var showDockIcon = false
-    @AppStorage(MenubarMetricPrefs.liveKey)
-    private var showLiveActivity = false
     @AppStorage(MenubarMetricPrefs.averageKey)
     private var showAverageActivity = false
-    @AppStorage(MenubarMetricPrefs.alltimeKey)
-    private var showAlltimeActivity = false
     @AppStorage(MenubarMetricPrefs.cpuItemKey)
     private var showCPUItem = false
     @AppStorage(MenubarMetricPrefs.gpuItemKey)
     private var showGPUItem = false
     @AppStorage(MenubarMetricPrefs.memoryItemKey)
     private var showMemoryItem = false
-    @AppStorage(MenubarMetricPrefs.modelLibraryScopeKey)
-    private var modelLibraryScope = MenuBarModelScope.all.rawValue
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -100,47 +94,6 @@ struct AppearanceScreen: View {
                 }
             }
 
-            SectionHeader(String(
-                localized: "appearance.section.model_library",
-                defaultValue: "Menu Bar Model Library",
-                comment: "Appearance screen section header for the Models submenu scope"
-            ))
-            .padding(.top, 18)
-            ListGroup {
-                Row(
-                    label: String(
-                        localized: "appearance.row.visible_models",
-                        defaultValue: "Visible Models",
-                        comment: "Appearance row label for the Models submenu scope picker"
-                    ),
-                    sublabel: String(
-                        localized: "appearance.row.visible_models.sub",
-                        defaultValue: "Which models the menu bar Models menu lists. Loaded models always show.",
-                        comment: "Appearance row sublabel for the Models submenu scope picker"
-                    ),
-                    isLast: true
-                ) {
-                    Segmented(selection: $modelLibraryScope, options: [
-                        (
-                            MenuBarModelScope.favoritesOnly.rawValue,
-                            String(
-                                localized: "appearance.model_scope.favorites",
-                                defaultValue: "Favorites Only",
-                                comment: "Models submenu scope option that lists only favorite models"
-                            )
-                        ),
-                        (
-                            MenuBarModelScope.all.rawValue,
-                            String(
-                                localized: "appearance.model_scope.all",
-                                defaultValue: "All Models",
-                                comment: "Models submenu scope option that lists the whole library"
-                            )
-                        ),
-                    ])
-                }
-            }
-
             SectionHeader(
                 String(
                     localized: "appearance.section.menubar_items",
@@ -148,27 +101,13 @@ struct AppearanceScreen: View {
                     comment: "Appearance screen section header for the metric item toggles"
                 ),
                 subtitle: String(
-                    localized: "appearance.section.menubar_items.sub",
-                    defaultValue: "Each item shows prompt-processing and token-generation speed in the menu bar. Click one for details and a live graph.",
-                    comment: "Appearance screen section subtitle explaining the metric items"
+                    localized: "appearance.section.menubar_items.sub2",
+                    defaultValue: "Optional extra menu bar items. Click one for details and a graph.",
+                    comment: "Appearance screen section subtitle explaining the optional menu bar items"
                 )
             )
             .padding(.top, 18)
             ListGroup {
-                Row(
-                    label: String(
-                        localized: "appearance.row.live_activity",
-                        defaultValue: "Live Activity",
-                        comment: "Appearance row label for the LIV menubar item toggle"
-                    ),
-                    sublabel: String(
-                        localized: "appearance.row.live_activity.sub",
-                        defaultValue: "Current speeds across running requests (LIV).",
-                        comment: "Appearance row sublabel for the LIV menubar item toggle"
-                    )
-                ) {
-                    RowSwitch(isOn: $showLiveActivity)
-                }
                 Row(
                     label: String(
                         localized: "appearance.row.average_activity",
@@ -182,20 +121,6 @@ struct AppearanceScreen: View {
                     )
                 ) {
                     RowSwitch(isOn: $showAverageActivity)
-                }
-                Row(
-                    label: String(
-                        localized: "appearance.row.alltime_activity",
-                        defaultValue: "All Time Activity",
-                        comment: "Appearance row label for the ALL menubar item toggle"
-                    ),
-                    sublabel: String(
-                        localized: "appearance.row.alltime_activity.sub",
-                        defaultValue: "Average speeds across all sessions (ALL).",
-                        comment: "Appearance row sublabel for the ALL menubar item toggle"
-                    )
-                ) {
-                    RowSwitch(isOn: $showAlltimeActivity)
                 }
                 Row(
                     label: String(

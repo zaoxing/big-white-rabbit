@@ -6,6 +6,11 @@
 // All cases below feed the diff text fields that look textually different
 // from `services.config` but are semantically equivalent — and assert no
 // diff is reported.
+//
+// The second half covers what the screen saves while the server is running:
+// the launch configuration lives in settings.json and is read from there on
+// every start, so a change that is not written does not survive the restart
+// that applies it.
 
 import XCTest
 @testable import BigRabbit
@@ -35,11 +40,11 @@ final class ServerScreenVMStorageDiffTests: XCTestCase {
                                     modelDir: "/Users/Fido/.bigrabbit/models")
         let vm = ServerScreenVM()
         vm.basePathText = "/Users/Fido/.bigrabbit"
-        vm.modelDirTexts = ["/Users/Fido/.bigrabbit/models"]
+        vm.modelDirText = "/Users/Fido/.bigrabbit/models"
 
         let diff = vm.storageDiff(services: services)
         XCTAssertFalse(diff.baseChanged)
-        XCTAssertFalse(diff.modelDirsChanged)
+        XCTAssertFalse(diff.modelDirChanged)
         XCTAssertFalse(diff.hasChanges)
     }
 
@@ -48,11 +53,11 @@ final class ServerScreenVMStorageDiffTests: XCTestCase {
                                     modelDir: "/Users/Fido/.bigrabbit/models")
         let vm = ServerScreenVM()
         vm.basePathText = "/Users/Fido/.bigrabbit-other"
-        vm.modelDirTexts = ["/Users/Fido/.bigrabbit/models"]
+        vm.modelDirText = "/Users/Fido/.bigrabbit/models"
 
         let diff = vm.storageDiff(services: services)
         XCTAssertTrue(diff.baseChanged)
-        XCTAssertFalse(diff.modelDirsChanged)
+        XCTAssertFalse(diff.modelDirChanged)
         XCTAssertEqual(diff.normalizedBase, "/Users/Fido/.bigrabbit-other")
     }
 
@@ -61,13 +66,12 @@ final class ServerScreenVMStorageDiffTests: XCTestCase {
                                     modelDir: "/Users/Fido/.bigrabbit/models")
         let vm = ServerScreenVM()
         vm.basePathText = "/Users/Fido/.bigrabbit"
-        vm.modelDirTexts = ["/Volumes/SSD/models"]
+        vm.modelDirText = "/Volumes/SSD/models"
 
         let diff = vm.storageDiff(services: services)
         XCTAssertFalse(diff.baseChanged)
-        XCTAssertTrue(diff.modelDirsChanged)
+        XCTAssertTrue(diff.modelDirChanged)
         XCTAssertEqual(diff.normalizedModelDir, "/Volumes/SSD/models")
-        XCTAssertEqual(diff.normalizedModelDirs, ["/Volumes/SSD/models"])
     }
 
     func testBothChanged() {
@@ -75,7 +79,7 @@ final class ServerScreenVMStorageDiffTests: XCTestCase {
                                     modelDir: "/Users/Fido/.bigrabbit/models")
         let vm = ServerScreenVM()
         vm.basePathText = "/Users/Fido/.bigrabbit-other"
-        vm.modelDirTexts = ["/Volumes/SSD/models"]
+        vm.modelDirText = "/Volumes/SSD/models"
 
         XCTAssertTrue(vm.storageDiff(services: services).hasChanges)
     }
@@ -87,11 +91,11 @@ final class ServerScreenVMStorageDiffTests: XCTestCase {
                                     modelDir: "/Users/Fido/.bigrabbit/models")
         let vm = ServerScreenVM()
         vm.basePathText = "/Users/Fido/.bigrabbit/"
-        vm.modelDirTexts = ["/Users/Fido/.bigrabbit/models/"]
+        vm.modelDirText = "/Users/Fido/.bigrabbit/models/"
 
         let diff = vm.storageDiff(services: services)
         XCTAssertFalse(diff.baseChanged)
-        XCTAssertFalse(diff.modelDirsChanged)
+        XCTAssertFalse(diff.modelDirChanged)
     }
 
     func testWhitespaceNormalizesToNoDiff() {
@@ -99,11 +103,11 @@ final class ServerScreenVMStorageDiffTests: XCTestCase {
                                     modelDir: "/Users/Fido/.bigrabbit/models")
         let vm = ServerScreenVM()
         vm.basePathText = "  /Users/Fido/.bigrabbit  "
-        vm.modelDirTexts = ["\n/Users/Fido/.bigrabbit/models\t"]
+        vm.modelDirText = "\n/Users/Fido/.bigrabbit/models\t"
 
         let diff = vm.storageDiff(services: services)
         XCTAssertFalse(diff.baseChanged)
-        XCTAssertFalse(diff.modelDirsChanged)
+        XCTAssertFalse(diff.modelDirChanged)
     }
 
     func testTildeExpansion() {
@@ -112,63 +116,79 @@ final class ServerScreenVMStorageDiffTests: XCTestCase {
                                     modelDir: "\(home)/.bigrabbit/models")
         let vm = ServerScreenVM()
         vm.basePathText = "~/.bigrabbit"
-        vm.modelDirTexts = ["~/.bigrabbit/models"]
+        vm.modelDirText = "~/.bigrabbit/models"
 
         let diff = vm.storageDiff(services: services)
         XCTAssertFalse(diff.baseChanged,
                        "tilde must expand before comparing to the home-absolute config value")
-        XCTAssertFalse(diff.modelDirsChanged)
+        XCTAssertFalse(diff.modelDirChanged)
     }
 
-    func testEmptyModelDirsTriggersInvalidChange() {
-        // Clearing every row is a real edit, but applyServerSettings rejects
-        // it before sending a patch because the server requires at least one
-        // model root.
+    func testClearedFieldsAreReportedForApplyToReject() {
+        // Clearing a field is a real edit, but not one that can be applied:
+        // the server needs a base path and a model directory. The diff
+        // reports both so applyServerSettings can refuse with a message.
         let services = makeServices(basePath: "/Users/Fido/.bigrabbit",
                                     modelDir: "/Users/Fido/.bigrabbit/models")
         let vm = ServerScreenVM()
         vm.basePathText = ""
-        vm.modelDirTexts = [""]
+        vm.modelDirText = ""
 
         let diff = vm.storageDiff(services: services)
         XCTAssertFalse(diff.baseChanged)
-        XCTAssertTrue(diff.modelDirsChanged)
-        XCTAssertEqual(diff.normalizedModelDirs, [])
+        XCTAssertTrue(diff.baseEmpty)
+        XCTAssertTrue(diff.modelDirChanged)
+        XCTAssertEqual(diff.normalizedModelDir, "")
+
+        vm.applyServerSettings(services: services)
+        XCTAssertNotNil(vm.lastError)
     }
 
-    func testMultipleModelDirsNormalizeToNoDiff() {
+    func testOnlyTheFirstSavedModelDirIsCompared() {
+        // settings.json written by an older build can list several model
+        // directories, but only the first reaches the server. Showing it
+        // unedited must not read as a pending change.
         let services = makeServices(
             basePath: "/Users/Fido/.bigrabbit",
             modelDirs: ["/Users/Fido/.bigrabbit/models", "/Volumes/SSD/models"]
         )
         let vm = ServerScreenVM()
-        vm.basePathText = "/Users/Fido/.bigrabbit"
-        vm.modelDirTexts = [
-            " /Users/Fido/.bigrabbit/models/ ",
-            "/Volumes/SSD/models",
-            "/Volumes/SSD/models/"
-        ]
+        vm.applyConfig(services.config)
 
-        let diff = vm.storageDiff(services: services)
-        XCTAssertFalse(diff.modelDirsChanged)
-        XCTAssertEqual(diff.normalizedModelDirs, [
-            "/Users/Fido/.bigrabbit/models",
-            "/Volumes/SSD/models"
-        ])
+        XCTAssertEqual(vm.modelDirText, "/Users/Fido/.bigrabbit/models")
+        XCTAssertFalse(vm.storageDiff(services: services).hasChanges)
+        XCTAssertFalse(vm.hasPendingServerChanges(services: services))
     }
 
-    func testModelDirReorderTriggersChange() {
-        let services = makeServices(
-            basePath: "/Users/Fido/.bigrabbit",
-            modelDirs: ["/Users/Fido/.bigrabbit/models", "/Volumes/SSD/models"]
-        )
+    func testPortEditIsPendingUntilItMatchesTheSavedPort() {
+        let services = makeServices(basePath: "/Users/Fido/.bigrabbit",
+                                    modelDir: "/Users/Fido/.bigrabbit/models")
         let vm = ServerScreenVM()
-        vm.basePathText = "/Users/Fido/.bigrabbit"
-        vm.modelDirTexts = ["/Volumes/SSD/models", "/Users/Fido/.bigrabbit/models"]
+        vm.applyConfig(services.config)
+        XCTAssertFalse(vm.hasPendingServerChanges(services: services))
 
-        let diff = vm.storageDiff(services: services)
-        XCTAssertTrue(diff.modelDirsChanged)
-        XCTAssertEqual(diff.normalizedModelDir, "/Volumes/SSD/models")
+        vm.portText = "9090"
+        XCTAssertTrue(vm.hasPendingServerChanges(services: services))
+
+        vm.portText = " 8080 "
+        XCTAssertFalse(vm.hasPendingServerChanges(services: services))
+    }
+
+    func testConfigChangeKeepsADraftButRefreshesUntouchedFields() {
+        // Any config notification (a server state change republishes it)
+        // re-runs applyConfig. A field the user is editing must survive it;
+        // one they have not touched follows the config.
+        var cfg = makeServices(basePath: "/Users/Fido/.bigrabbit",
+                               modelDir: "/Users/Fido/.bigrabbit/models").config
+        let vm = ServerScreenVM()
+        vm.applyConfig(cfg)
+
+        vm.portText = "9090"
+        cfg.setModelDirs(["/Volumes/SSD/models"])
+        vm.applyConfig(cfg)
+
+        XCTAssertEqual(vm.portText, "9090")
+        XCTAssertEqual(vm.modelDirText, "/Volumes/SSD/models")
     }
 
     func testApplyConfigKeepsIPv4WildcardButUsesLoopbackEndpoint() {
@@ -211,7 +231,7 @@ final class ServerScreenVMStorageDiffTests: XCTestCase {
         XCTAssertEqual(vm.effectiveHost, "127.0.0.1")
     }
 
-    func testApplyConfigSeedsAutoStartWhenServerIsOffline() {
+    func testApplyConfigShowsSavedAutoStart() {
         let cfg = AppConfig(
             bindAddress: "127.0.0.1",
             port: 8080,
@@ -229,23 +249,59 @@ final class ServerScreenVMStorageDiffTests: XCTestCase {
         XCTAssertFalse(vm.autoStartOnLaunch)
     }
 
-    func testAudioUploadSizeValidation() {
-        for valid in ["1B", "100MB", "1.5GB", "1024"] {
-            XCTAssertTrue(ServerScreenVM.isValidAudioUploadSize(valid), valid)
-        }
-        for invalid in ["", "0MB", "-1MB", "100 MB", "infMB", "bogus"] {
-            XCTAssertFalse(ServerScreenVM.isValidAudioUploadSize(invalid), invalid)
-        }
+    // MARK: - Saved while the server is running
+
+    /// AppServices over a throwaway base path, reporting a running server.
+    /// No ServerProcess is attached, so nothing is spawned; what is under
+    /// test is what reaches settings.json, which is what a restart reads.
+    private func makeRunningServices() throws -> (AppServices, String) {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("br-server-screen-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+        let services = makeServices(basePath: base.path,
+                                    modelDir: base.appendingPathComponent("models").path)
+        try services.config.save()
+        services.serverState = .running(pid: ProcessInfo.processInfo.processIdentifier)
+        return (services, base.path)
     }
 
-    func testAudioUploadChangeEnablesApply() {
-        let services = makeServices(basePath: "/Users/Fido/.bigrabbit",
-                                    modelDir: "/Users/Fido/.bigrabbit/models")
-        let vm = ServerScreenVM()
-        vm.basePathText = "/Users/Fido/.bigrabbit"
-        vm.modelDirTexts = ["/Users/Fido/.bigrabbit/models"]
-        vm.maxAudioUploadSizeText = "250MB"
+    func testPortChangeIsSavedWhileServerIsRunning() async throws {
+        // ServerProcess.start() re-reads settings.json. A port held only in
+        // memory lost to the saved one on the restart that was meant to
+        // apply it.
+        let (services, base) = try makeRunningServices()
 
-        XCTAssertTrue(vm.hasPendingServerChanges(services: services))
+        try await services.applyServerEndpoint(port: 9191)
+
+        XCTAssertEqual(try AppConfig.readSettingsForTests(basePath: base).port, 9191)
+        XCTAssertEqual(services.config.port, 9191)
+    }
+
+    func testListenAddressChangeIsSavedWhileServerIsRunning() async throws {
+        let (services, base) = try makeRunningServices()
+
+        try await services.applyServerEndpoint(host: "0.0.0.0")
+
+        let saved = try AppConfig.readSettingsForTests(basePath: base)
+        XCTAssertEqual(saved.bindAddress, "0.0.0.0")
+        XCTAssertEqual(saved.port, 8080, "an unchanged port must survive a host-only save")
+        XCTAssertEqual(services.config.bindAddress, "0.0.0.0")
+    }
+
+    func testAutoStartIsSavedWhileServerIsRunning() throws {
+        // The server neither stores nor reports this flag, so the only copy
+        // that survives a relaunch is the one in settings.json.
+        let (services, base) = try makeRunningServices()
+        let vm = ServerScreenVM()
+        vm.applyConfig(services.config)
+        XCTAssertTrue(vm.autoStartOnLaunch)
+
+        vm.autoStartOnLaunch = false
+        vm.saveAutoStartOnLaunch(services: services)
+
+        XCTAssertEqual(try AppConfig.readSettingsForTests(basePath: base).autoStartOnLaunch, false)
+        XCTAssertFalse(services.config.autoStartOnLaunch)
+        XCTAssertNil(vm.lastError)
     }
 }

@@ -1,40 +1,10 @@
 import SwiftUI
 
-extension BenchmarkContextProfile {
-    var localizedLabel: String {
-        switch self {
-        case .codePython:
-            String(localized: "bench.throughput.context.code_python",
-                   defaultValue: "Code (Python)",
-                   comment: "Python code context profile for the throughput benchmark")
-        case .codeMixed:
-            String(localized: "bench.throughput.context.code_mixed",
-                   defaultValue: "Code (Mixed)",
-                   comment: "Mixed-language code context profile for the throughput benchmark")
-        case .novelKorean:
-            String(localized: "bench.throughput.context.novel_ko",
-                   defaultValue: "Novel (Korean)",
-                   comment: "Korean novel context profile for the throughput benchmark")
-        case .novelEnglish:
-            String(localized: "bench.throughput.context.novel_en",
-                   defaultValue: "Novel (English)",
-                   comment: "English novel context profile for the throughput benchmark")
-        case .novelJapanese:
-            String(localized: "bench.throughput.context.novel_ja",
-                   defaultValue: "Novel (Japanese)",
-                   comment: "Japanese novel context profile for the throughput benchmark")
-        }
-    }
-}
-
 @MainActor
 @Observable
 final class ThroughputBenchScreenVM {
     // Form state — defaults mirror the HTML admin panel's pre-ticked options.
     var selectedModelId: String = ""
-    var contextProfile: BenchmarkContextProfile = .codePython
-    var warmupMode: BenchmarkWarmupMode = .quick
-    var alignPromptToAne: Bool = false
     var promptLengths: Set<Int> = [4096, 16384]
     var genLength: String = "128"
     var batchSizes: Set<Int> = [2, 4]
@@ -43,31 +13,27 @@ final class ThroughputBenchScreenVM {
     // Server state
     private(set) var models: [ModelDTO] = []
     private(set) var device: DeviceInfoDTO?
+    /// True from Run until the server reports a terminal status. Stays true
+    /// through a cancel: the server stops only between tests, and until it
+    /// has, a new run would be refused as "still running".
     private(set) var running: Bool = false
+    /// Cancel was asked for and the server has not confirmed it yet.
+    private(set) var cancelling: Bool = false
     private(set) var singleResults: [BenchResultDTO] = []
     private(set) var batchResults: [BenchResultDTO] = []
     private(set) var currentBenchId: String?
-    /// Server-side upload-to-leaderboard state, populated after the
-    /// bench completes. Phases: "idle" (not yet started) → "uploading" →
-    /// "done" | "skipped". Only external-endpoint runs skip now;
-    /// accelerated runs upload with their flags attached. The poll loop
-    /// keeps running
-    /// past `status=completed` until this reaches a terminal phase so
-    /// the user sees the leaderboard URL light up without manually
-    /// refreshing.
-    private(set) var uploadState: BenchUploadStateDTO?
     var lastError: String?
 
     @ObservationIgnored
     private weak var client: BRClient?
     @ObservationIgnored
     private var pollTask: Task<Void, Never>?
-    /// Counts poll iterations spent waiting for the upload phase to
-    /// terminate after the bench itself completes. Reset on each new
-    /// run; capped at 120 (i.e. 2 min at 1 Hz) so a wedged upload
-    /// doesn't hold the poll loop hostage forever.
+    /// Consecutive failed polls. A server that restarted mid-run no longer
+    /// knows the benchmark id, so the poll gives up rather than leaving the
+    /// screen in "Running…" for good.
     @ObservationIgnored
-    private var postCompleteTicks: Int = 0
+    private var failedPolls: Int = 0
+    private static let maxFailedPolls = 10
 
     // MARK: Derived
 
@@ -79,32 +45,6 @@ final class ThroughputBenchScreenVM {
             && (Int(genLength) ?? 0) > 0
     }
 
-    /// Acceleration features the selected model has enabled, so the user knows
-    /// before starting that the run will be tagged on the leaderboard.
-    /// Derived from settings already fetched by `loadModels()` — no extra
-    /// request. Mirrors `_FEATURE_FLAG_SPECS` in bigrabbit/admin/benchmark.py.
-    var pendingFeatureFlags: [String] {
-        guard let s = models.first(where: { $0.id == selectedModelId })?.settings else {
-            return []
-        }
-        var flags: [String] = []
-        if s.dflashEnabled == true { flags.append("DFlash") }
-        if s.specprefillEnabled == true { flags.append("SpecPrefill") }
-        if s.turboquantKvEnabled == true {
-            if let bits = s.turboquantKvBits {
-                let text = bits == bits.rounded()
-                    ? String(Int(bits))
-                    : String(format: "%g", bits)
-                flags.append("TurboQuant KV \(text)-bit")
-            } else {
-                flags.append("TurboQuant KV")
-            }
-        }
-        if s.mtpEnabled == true { flags.append("Lightning MTP") }
-        if s.vlmMtpEnabled == true { flags.append("VLM MTP") }
-        return flags
-    }
-
     /// Synthetic 1× baseline for the Batch Results table: the first single
     /// trial whose pp == 1024 (matches the JS admin panel's behaviour).
     var batchBaseline: BenchResultDTO? {
@@ -114,7 +54,7 @@ final class ThroughputBenchScreenVM {
 
     /// Monospaced two-table dump used by the Text export card.
     var exportText: String {
-        var lines = ["# Context: \(contextProfile.localizedLabel)", ""]
+        var lines: [String] = []
         if !singleResults.isEmpty {
             lines.append("# Single request results")
             lines.append(
@@ -123,6 +63,10 @@ final class ThroughputBenchScreenVM {
                     .joined(separator: "\t")
             )
             for r in singleResults {
+                if let failure = r.failure {
+                    lines.append("pp \(r.pp ?? 0) / tg \(r.tg ?? 0)\tfailed: \(failure)")
+                    continue
+                }
                 lines.append([
                     "pp \(r.pp ?? 0) / tg \(r.tg ?? 0)",
                     format1(r.ttftMs),
@@ -154,6 +98,10 @@ final class ThroughputBenchScreenVM {
                 ].joined(separator: "\t"))
             }
             for r in batchResults {
+                if let failure = r.failure {
+                    lines.append("\(r.batchSize ?? 0)x\tfailed: \(failure)")
+                    continue
+                }
                 let speedup: String = {
                     guard baselineTps > 0, let tg = r.tgTps else { return "—" }
                     return String(format: "%.2fx", tg / baselineTps)
@@ -224,9 +172,6 @@ final class ThroughputBenchScreenVM {
         guard canRun else { return }
         let body = BenchStartRequest(
             modelId: selectedModelId,
-            contextProfile: contextProfile,
-            warmupMode: warmupMode,
-            alignPromptToAne: alignPromptToAne,
             promptLengths: promptLengths.sorted(),
             generationLength: Int(genLength) ?? 128,
             batchSizes: batchSizes.sorted()
@@ -235,55 +180,92 @@ final class ThroughputBenchScreenVM {
         // across unrelated configurations.
         singleResults = []
         batchResults = []
-        uploadState = nil
-        postCompleteTicks = 0
         lastError = nil
+        currentBenchId = nil
+        cancelling = false
         running = true
 
         Task { [weak self] in
             do {
                 let resp = try await client.startThroughputBench(body)
-                await MainActor.run {
-                    guard let self else { return }
-                    self.currentBenchId = resp.benchId
-                    self.pollResults(client: client)
-                }
+                guard let self else { return }
+                self.markStarted(benchId: resp.benchId)
+                // Cancel was pressed before the server had answered with an
+                // id; it can be honoured now.
+                if self.cancelling { await self.requestCancel(client: client) }
+                self.pollResults(client: client)
             } catch {
-                await MainActor.run {
-                    guard let self else { return }
-                    self.running = false
-                    self.lastError = error.brDescription
-                }
+                guard let self else { return }
+                self.finish()
+                self.lastError = error.brDescription
             }
         }
     }
 
+    /// Ask the server to stop. The UI stays in "cancelling" until `/results`
+    /// reports a terminal status: the server finishes the test in hand
+    /// first, and would refuse a new run until then.
     func cancelBenchmark(client: BRClient) {
-        guard let benchId = currentBenchId else {
-            // Nothing to cancel server-side — flip the UI back regardless
-            // so we don't strand the screen in "Running…" forever.
-            running = false
-            return
+        guard running, !cancelling else { return }
+        markCancelling()
+        // No id yet means the start request is still in flight; its
+        // completion handler sends the cancel.
+        guard currentBenchId != nil else { return }
+        Task { [weak self] in await self?.requestCancel(client: client) }
+    }
+
+    private func requestCancel(client: BRClient) async {
+        guard let benchId = currentBenchId else { return }
+        do {
+            _ = try await client.cancelBench(benchId: benchId)
+        } catch {
+            // The request did not reach the server, so nothing is stopping;
+            // let the user try again.
+            self.cancelling = false
+            self.lastError = error.brDescription
         }
-        Task { [weak self] in
-            do {
-                _ = try await client.cancelBench(benchId: benchId)
-            } catch {
-                await MainActor.run { self?.lastError = error.brDescription }
-            }
-            await MainActor.run {
-                self?.running = false
-                self?.pollTask?.cancel()
-                self?.pollTask = nil
-            }
+    }
+
+    // MARK: Run state
+
+    func markStarted(benchId: String) {
+        currentBenchId = benchId
+        running = true
+        failedPolls = 0
+    }
+
+    func markCancelling() {
+        cancelling = true
+    }
+
+    private func finish() {
+        running = false
+        cancelling = false
+    }
+
+    /// Fold one `/results` poll into the screen state. Returns true when the
+    /// run has reached a terminal status and polling should stop.
+    @discardableResult
+    func absorb(_ resp: BenchResultsResponse) -> Bool {
+        absorb(results: resp.results)
+        if let err = resp.error, !err.isEmpty {
+            lastError = err
         }
+        guard Self.isTerminal(status: resp.status) else { return false }
+        finish()
+        return true
+    }
+
+    /// The server's run states are running | completed | cancelled | failed.
+    nonisolated static func isTerminal(status: String) -> Bool {
+        ["completed", "cancelled", "failed"].contains(status.lowercased())
     }
 
     // MARK: Polling
 
-    /// 1 Hz poll of GET /api/bench/{id}/results while running. Server
-    /// returns the full `results` array — we append-dedupe per call so
-    /// the in-progress tables don't flicker as new rows arrive.
+    /// 1 Hz poll of GET /api/bench/{id}/results until the run is terminal.
+    /// Server returns the full `results` array — we append-dedupe per call
+    /// so the in-progress tables don't flicker as new rows arrive.
     private func pollResults(client: BRClient) {
         pollTask?.cancel()
         guard let benchId = currentBenchId else { return }
@@ -292,49 +274,18 @@ final class ThroughputBenchScreenVM {
                 guard let self else { return }
                 do {
                     let resp = try await client.getBenchResults(benchId: benchId)
-                    await MainActor.run {
-                        if let profile = resp.contextProfile {
-                            self.contextProfile = profile
-                        }
-                        self.absorb(results: resp.results)
-                        if let err = resp.error, !err.isEmpty {
-                            self.lastError = err
-                        }
-                        if let upload = resp.uploadState {
-                            self.uploadState = upload
-                        }
-                        let status = resp.status.lowercased()
-                        let terminal = (status == "completed"
-                                        || status == "failed"
-                                        || status == "cancelled")
-                        if terminal {
-                            self.running = false
-                        }
-                    }
-                    // Keep polling past `status=completed` until the upload
-                    // phase also terminates ("done" | "skipped"). The
-                    // backend writes upload state on the same BenchmarkRun
-                    // (benchmark.py:_upload_to_br_ai) and surfaces it
-                    // via /results, so this is just one more tick or two.
-                    // Cap with a 120 s safety net so a stuck upload
-                    // doesn't keep the poll alive forever.
-                    let (stillRunning, uploadDone, hitCap) = await MainActor.run {
-                        () -> (Bool, Bool, Bool) in
-                        let phase = self.uploadState?.phase ?? "idle"
-                        let isTerminal = (phase == "done" || phase == "skipped")
-                        self.postCompleteTicks += self.running ? 0 : 1
-                        return (self.running, isTerminal,
-                                self.postCompleteTicks >= 120)
-                    }
-                    if !stillRunning && (uploadDone || hitCap) {
-                        await MainActor.run { self.postCompleteTicks = 0 }
-                        return
-                    }
+                    if Task.isCancelled { return }
+                    self.failedPolls = 0
+                    if self.absorb(resp) { return }
                 } catch {
-                    // Transient failures (server restart, dropped socket)
-                    // shouldn't kill the poll — log and try again.
-                    await MainActor.run {
-                        self.lastError = error.brDescription
+                    if Task.isCancelled { return }
+                    // Transient failures (dropped socket) shouldn't kill the
+                    // poll, but a server that keeps failing has lost the run.
+                    self.lastError = error.brDescription
+                    self.failedPolls += 1
+                    if self.failedPolls >= Self.maxFailedPolls {
+                        self.finish()
+                        return
                     }
                 }
                 try? await Task.sleep(for: .seconds(1))

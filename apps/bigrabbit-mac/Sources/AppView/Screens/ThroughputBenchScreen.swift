@@ -15,8 +15,8 @@
 //                     batch size chips, Run / Cancel button.
 //
 //   Live progress   — spinner / "Running… (n)" caption while polling
-//                     getBenchResults at 1 Hz. SSE is not used in v1 —
-//                     the poll endpoint exposes the same `results` array.
+//                     getBenchResults at 1 Hz, and "Cancelling…" from a
+//                     cancel until the server confirms the run has ended.
 //
 //   Error banner    — red banner if the most recent call failed or the
 //                     server reported a terminal error.
@@ -28,6 +28,8 @@
 //   Batch Results   — Batch, tg TPS, pp TPS, avg TTFT, E2E, Speedup.
 //                     Adds a synthetic "1×" baseline row derived from the
 //                     first single-request row whose pp == 1024.
+//
+//   A test the server could not run shows its error in place of numbers.
 //
 //   Text Export     — collapsible monospaced dump of both tables with a
 //                     Copy button.
@@ -62,22 +64,20 @@ struct ThroughputBenchScreen: View {
             ConfigurationSection(
                 models: vm.models,
                 selectedModelId: $vm.selectedModelId,
-                contextProfile: $vm.contextProfile,
-                warmupMode: $vm.warmupMode,
-                alignPromptToAne: $vm.alignPromptToAne,
                 promptLengths: $vm.promptLengths,
                 genLength: $vm.genLength,
                 batchSizes: $vm.batchSizes,
                 running: vm.running,
+                cancelling: vm.cancelling,
                 canRun: vm.canRun,
-                pendingFlags: vm.pendingFeatureFlags,
                 onRun: { vm.runBenchmark(client: services.client) },
                 onCancel: { vm.cancelBenchmark(client: services.client) }
             )
 
             if vm.running {
                 LiveProgressCard(
-                    resultCount: vm.singleResults.count + vm.batchResults.count
+                    resultCount: vm.singleResults.count + vm.batchResults.count,
+                    cancelling: vm.cancelling
                 )
             }
 
@@ -101,9 +101,6 @@ struct ThroughputBenchScreen: View {
                 )
             }
 
-            if let upload = vm.uploadState, upload.phase != "idle" {
-                UploadSection(state: upload)
-            }
         }
         // `start()` is idempotent: it refreshes the model/device lists but
         // leaves the running-bench state alone. The poll task stays alive
@@ -136,10 +133,7 @@ private struct DeviceChip: View {
 
     private var label: String {
         var parts: [String] = []
-        let chip = [device.chipName, device.chipVariant]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
+        let chip = device.chipName ?? ""
         if !chip.isEmpty { parts.append(chip) }
         if let mem = device.memoryGb, mem > 0 {
             parts.append(String(localized: "bench.throughput.device.memory",
@@ -160,15 +154,12 @@ private struct DeviceChip: View {
 private struct ConfigurationSection: View {
     let models: [ModelDTO]
     @Binding var selectedModelId: String
-    @Binding var contextProfile: BenchmarkContextProfile
-    @Binding var warmupMode: BenchmarkWarmupMode
-    @Binding var alignPromptToAne: Bool
     @Binding var promptLengths: Set<Int>
     @Binding var genLength: String
     @Binding var batchSizes: Set<Int>
     let running: Bool
+    let cancelling: Bool
     let canRun: Bool
-    let pendingFlags: [String]
     let onRun: () -> Void
     let onCancel: () -> Void
 
@@ -200,49 +191,6 @@ private struct ConfigurationSection: View {
                     width: .controlWide,
                     options: modelOptions
                 )
-            }
-
-            Row(label: String(localized: "bench.throughput.row.context.label",
-                              defaultValue: "Benchmark Context",
-                              comment: "Row label for the Throughput Bench context picker"),
-                sublabel: String(localized: "bench.throughput.row.context.sub",
-                                 defaultValue: "It only affects results when acceleration features such as MTP or DFlash are enabled.",
-                                 comment: "Sublabel under the Throughput Bench context picker")) {
-                Popup(
-                    selection: $contextProfile,
-                    width: .controlMedium,
-                    options: BenchmarkContextProfile.allCases.map {
-                        PopupOption(value: $0, label: $0.localizedLabel)
-                    }
-                )
-                .disabled(running)
-            }
-
-            Row(label: String(localized: "bench.throughput.row.warmup.label",
-                              defaultValue: "Warm-up",
-                              comment: "Row label for the throughput benchmark warm-up mode"),
-                sublabel: String(localized: "bench.throughput.row.warmup.sub",
-                                 defaultValue: "The full block compiles and exercises the 2,048-token ANE prefill path before timing starts.",
-                                 comment: "Explanation of the throughput benchmark warm-up options")) {
-                Segmented(selection: $warmupMode, options: [
-                    (.quick, String(localized: "bench.throughput.warmup.quick",
-                                    defaultValue: "Quick · 32",
-                                    comment: "Short throughput benchmark warm-up option")),
-                    (.ane2048, String(localized: "bench.throughput.warmup.ane2048",
-                                     defaultValue: "Full · 2,048",
-                                     comment: "Full 2048-token ANE benchmark warm-up option")),
-                ])
-                .disabled(running)
-            }
-
-            Row(label: String(localized: "bench.throughput.row.ane_alignment.label",
-                              defaultValue: "ANE-aligned prompts",
-                              comment: "Row label for aligned throughput benchmark prompts"),
-                sublabel: String(localized: "bench.throughput.row.ane_alignment.sub",
-                                 defaultValue: "Add one prompt token so PP4097 produces exactly 4,096 prefill rows. Aligned results remain local.",
-                                 comment: "Explanation of the ANE-aligned throughput benchmark option")) {
-                RowSwitch(isOn: $alignPromptToAne)
-                    .disabled(running)
             }
 
             Row(label: String(localized: "bench.throughput.row.context_lengths.title",
@@ -290,7 +238,13 @@ private struct ConfigurationSection: View {
             Row(isLast: true) {
                 HStack {
                     Spacer()
-                    if running {
+                    if cancelling {
+                        Button(String(localized: "bench.throughput.button.cancelling",
+                                      defaultValue: "Cancelling…",
+                                      comment: "Throughput Bench button label after Cancel, while the server finishes the test in hand")) { }
+                            .buttonStyle(.br(.normal))
+                            .disabled(true)
+                    } else if running {
                         Button {
                             onCancel()
                         } label: {
@@ -314,16 +268,6 @@ private struct ConfigurationSection: View {
                         .buttonStyle(.br(.primary))
                         .disabled(!canRun)
                     }
-                }
-
-                if !pendingFlags.isEmpty && !running {
-                    Text(String(localized: "bench.throughput.config.pending_flags",
-                                defaultValue: "This run will be tagged on the leaderboard: \(pendingFlags.joined(separator: ", "))",
-                                comment: "Inline note warning that acceleration features are on; placeholder is the comma-joined feature list"))
-                        .font(.brText(11))
-                        .foregroundStyle(theme.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -417,6 +361,7 @@ private struct Chip: View {
 
 private struct LiveProgressCard: View {
     let resultCount: Int
+    let cancelling: Bool
 
     @Environment(\.brTheme) private var theme
 
@@ -426,7 +371,13 @@ private struct LiveProgressCard: View {
                 HStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.small)
-                    if resultCount == 0 {
+                    if cancelling {
+                        Text(String(localized: "bench.throughput.progress.cancelling",
+                                    defaultValue: "Cancelling… the test in progress finishes first.",
+                                    comment: "Throughput Bench progress label after Cancel, while the server finishes the current test"))
+                            .font(.brText(12))
+                            .foregroundStyle(theme.textSecondary)
+                    } else if resultCount == 0 {
                         Text(String(localized: "bench.throughput.progress.warming_up",
                                     defaultValue: "Warming up…",
                                     comment: "Throughput Bench progress label before the first result arrives"))
@@ -445,8 +396,6 @@ private struct LiveProgressCard: View {
         }
     }
 }
-
-// MARK: - Banner
 
 // MARK: - Single-request results
 
@@ -507,15 +456,20 @@ private struct SingleResultsTable: View {
             }
             ForEach(Array(results.enumerated()), id: \.offset) { idx, r in
                 FreeRow(isLast: idx == results.count - 1) {
-                    HStack(spacing: 10) {
-                        cell(testLabel(r), mono: true)
-                        cell(format1(r.ttftMs))
-                        cell(format1(r.tpotMs))
-                        cell(format1(r.processingTps))
-                        cell(format1(r.genTps))
-                        cell(format1(r.e2eLatencyS))
-                        cell(format1(r.totalThroughput))
-                        cell(formatPeakMem(r.peakMemoryBytes))
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 10) {
+                            cell(testLabel(r), mono: true)
+                            cell(format1(r.ttftMs))
+                            cell(format1(r.tpotMs))
+                            cell(format1(r.processingTps))
+                            cell(format1(r.genTps))
+                            cell(format1(r.e2eLatencyS))
+                            cell(format1(r.totalThroughput))
+                            cell(formatPeakMem(r.peakMemoryBytes))
+                        }
+                        if let failure = r.failure {
+                            FailedTestNote(message: failure)
+                        }
                     }
                 }
             }
@@ -608,13 +562,18 @@ private struct BatchResultsTable: View {
             }
             ForEach(Array(results.enumerated()), id: \.offset) { idx, r in
                 FreeRow(isLast: idx == results.count - 1) {
-                    HStack(spacing: 10) {
-                        cell("\(r.batchSize ?? 0)×", mono: true)
-                        cell(format1(r.tgTps))
-                        cell(format1(r.ppTps))
-                        cell(format1(r.avgTtftMs))
-                        cell(format1(r.e2eLatencyS))
-                        cell(speedupLabel(for: r))
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 10) {
+                            cell("\(r.batchSize ?? 0)×", mono: true)
+                            cell(format1(r.tgTps))
+                            cell(format1(r.ppTps))
+                            cell(format1(r.avgTtftMs))
+                            cell(format1(r.e2eLatencyS))
+                            cell(speedupLabel(for: r))
+                        }
+                        if let failure = r.failure {
+                            FailedTestNote(message: failure)
+                        }
                     }
                 }
             }
@@ -704,324 +663,27 @@ private struct TextExportSection: View {
     }
 }
 
-// MARK: - Community leaderboard upload
+// MARK: - Failed test
 
-/// Renders the result of the post-bench upload to a public results site
-/// leaderboard. The upload happens server-side automatically after every
-/// run (bigrabbit/admin/benchmark.py:_upload_to_br_ai); we just surface the
-/// state. Three modes:
-///   • uploading: progress row + spinner
-///   • skipped:   amber banner (external-endpoint runs only — accelerated
-///                runs upload and are tagged instead)
-///   • done:      per-context-length rows with link or error, plus a
-///                summary footer showing the owner hash
-/// Acceleration flags active during the run are shown as chips above the
-/// rows in both the uploading and done phases.
-private struct UploadSection: View {
-    let state: BenchUploadStateDTO
+/// Shown under the row of a test the server could not run, so a line of
+/// dashes comes with the reason for it.
+private struct FailedTestNote: View {
+    let message: String
 
     @Environment(\.brTheme) private var theme
 
     var body: some View {
-        SectionHeader(
-            String(localized: "bench.throughput.section.leaderboard",
-                   defaultValue: "Community Leaderboard",
-                   comment: "Section header for the Throughput Bench community-upload block"),
-            subtitle: subtitle
-        )
-
-        switch state.phase {
-        case "uploading":
-            FeatureFlagChips(flags: state.featureFlags ?? [])
-            ListGroup {
-                FreeRow(isLast: true) {
-                    HStack(spacing: 10) {
-                        ProgressView().controlSize(.small)
-                        Text(String(localized: "bench.throughput.upload.uploading",
-                                    defaultValue: "Uploading…",
-                                    comment: "Status label while bench results are being uploaded to the community leaderboard"))
-                            .font(.brText(11.5))
-                            .foregroundStyle(theme.textSecondary)
-                        Spacer(minLength: 0)
-                        if !state.results.isEmpty {
-                            Text(String(localized: "bench.throughput.upload.count_submitted",
-                                        defaultValue: "\(state.results.count) submitted",
-                                        comment: "Inline counter shown during community upload; placeholder is the submitted count"))
-                                .font(.brMono(11))
-                                .foregroundStyle(theme.textTertiary)
-                        }
-                    }
-                }
-            }
-
-        case "skipped":
-            SkippedBanner(reason: state.skippedReason)
-
-        case "done":
-            FeatureFlagChips(flags: state.featureFlags ?? [])
-            ListGroup {
-                let rows = state.results
-                ForEach(Array(rows.enumerated()), id: \.element.id) { idx, r in
-                    FreeRow(isLast: idx == rows.count - 1) {
-                        UploadRow(result: r)
-                    }
-                }
-            }
-            if let hash = state.ownerHash, !hash.isEmpty {
-                OwnerHashRow(ownerHash: hash, success: state.successCount, total: state.total)
-            }
-
-        default:
-            EmptyView()
-        }
-    }
-
-    private var subtitle: String? {
-        switch state.phase {
-        case "uploading": return String(localized: "bench.throughput.upload.subtitle.uploading",
-                                        defaultValue: "Submitting results…",
-                                        comment: "Community-leaderboard subtitle while results are uploading")
-        case "skipped":   return String(localized: "bench.throughput.upload.subtitle.skipped",
-                                        defaultValue: "Skipped",
-                                        comment: "Community-leaderboard subtitle when the server skipped uploading")
-        case "done":
-            let flagCount = state.featureFlags?.count ?? 0
-            if state.failedCount == 0 && flagCount > 0 {
-                return String(localized: "bench.throughput.upload.subtitle.done_flagged",
-                              defaultValue: "\(state.successCount) of \(state.total) submitted · \(flagCount) flags",
-                              comment: "Community-leaderboard subtitle when the run was tagged with acceleration flags; placeholders are success count, total, and flag count")
-            }
-            if state.failedCount == 0 {
-                return String(localized: "bench.throughput.upload.subtitle.done_all",
-                              defaultValue: "\(state.successCount) of \(state.total) submitted",
-                              comment: "Community-leaderboard subtitle on success; placeholders are success count and total")
-            }
-            return String(localized: "bench.throughput.upload.subtitle.done_partial",
-                          defaultValue: "\(state.successCount) ok · \(state.failedCount) failed",
-                          comment: "Community-leaderboard subtitle when some uploads failed; placeholders are success and failure counts")
-        default: return nil
-        }
-    }
-}
-
-private struct UploadRow: View {
-    let result: BenchUploadResultDTO
-
-    @Environment(\.brTheme) private var theme
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Text(String(localized: "bench.throughput.upload.row.context_length",
-                        defaultValue: "pp \(result.contextLength)",
-                        comment: "Per-row label showing prompt-processing context length in the upload list; placeholder is the integer length"))
-                .font(.brMono(12))
-                .foregroundStyle(theme.text)
-                .frame(width: 80, alignment: .leading)
-
-            if let err = result.error, !err.isEmpty {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.redDot)
-                Text(err)
-                    .font(.brText(11))
-                    .foregroundStyle(theme.redDot)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 0)
-            } else if let urlString = result.url, let url = URL(string: urlString) {
-                Image(systemName: result.duplicate == true
-                      ? "document.on.document"
-                      : "checkmark.circle.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(result.duplicate == true ? theme.textTertiary : theme.greenDot)
-                Text(result.duplicate == true
-                     ? String(localized: "bench.throughput.upload.row.already",
-                              defaultValue: "Already submitted",
-                              comment: "Upload row label when the leaderboard already has this result")
-                     : String(localized: "bench.throughput.upload.row.submitted",
-                              defaultValue: "Submitted",
-                              comment: "Upload row label after a successful submission"))
-                    .font(.brText(11))
-                    .foregroundStyle(theme.textSecondary)
-                Spacer(minLength: 0)
-                Button {
-                    NSWorkspace.shared.open(url)
-                } label: {
-                    Label(String(localized: "common.open",
-                                 defaultValue: "Open",
-                                 comment: "Generic Open button label"),
-                          systemImage: "arrow.up.right.square")
-                        .labelStyle(.titleAndIcon)
-                }
-                .buttonStyle(.br(.plain, size: .small))
-            } else {
-                Image(systemName: "questionmark.circle")
-                    .font(.system(size: 11))
-                    .foregroundStyle(theme.textTertiary)
-                Text(String(localized: "bench.throughput.upload.row.no_url",
-                            defaultValue: "No URL returned",
-                            comment: "Upload row label when the server returned no leaderboard URL"))
-                    .font(.brText(11))
-                    .foregroundStyle(theme.textTertiary)
-                Spacer(minLength: 0)
-            }
-        }
-    }
-}
-
-private struct OwnerHashRow: View {
-    let ownerHash: String
-    let success: Int
-    let total: Int
-
-    @Environment(\.brTheme) private var theme
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "person.crop.circle.badge.checkmark")
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "xmark.circle.fill")
                 .font(.system(size: 11))
-                .foregroundStyle(theme.textTertiary)
-            Text(String(localized: "bench.throughput.upload.owner_hash.label",
-                        defaultValue: "Owner hash",
-                        comment: "Label next to the leaderboard owner-hash identifier"))
-                .font(.brText(11))
-                .foregroundStyle(theme.textTertiary)
-            Text(ownerHash)
-                .font(.brMono(11))
-                .foregroundStyle(theme.textSecondary)
+                .foregroundStyle(theme.redDot)
+            Text(message)
+                .font(.brText(11.5))
+                .foregroundStyle(theme.redDot)
+                .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
-            Spacer(minLength: 0)
-            Button(String(localized: "common.copy",
-                          defaultValue: "Copy",
-                          comment: "Generic Copy button label")) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(ownerHash, forType: .string)
-            }
-            .buttonStyle(.br(.plain, size: .small))
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 4)
-        .padding(.bottom, 10)
-    }
-}
-
-/// Kept for the external-endpoint case, which still skips. Not reachable from
-/// this screen today (BenchStartRequest has no `external` field), but the
-/// server state exists and a silent EmptyView would be worse.
-private struct SkippedBanner: View {
-    let reason: String?
-
-    @Environment(\.brTheme) private var theme
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.bubble")
-                .foregroundStyle(theme.amberDot)
-                .font(.system(size: 11))
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(String(localized: "bench.throughput.upload.skipped.title",
-                            defaultValue: "Skipped community upload",
-                            comment: "Banner heading shown when the server skipped uploading bench results"))
-                    .font(.brText(12, weight: .semibold))
-                    .foregroundStyle(theme.text)
-                Text(body(reason: reason))
-                    .font(.brText(11))
-                    .foregroundStyle(theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(10)
-        .background(theme.amberDot.opacity(0.10))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .padding(.horizontal, 14)
-        .padding(.bottom, 10)
-    }
-
-    private func body(reason: String?) -> String {
-        switch reason {
-        case "external_endpoint":
-            return String(localized: "bench.throughput.upload.skipped.external",
-                          defaultValue: "External endpoint results are not submitted because they measure remote hardware.",
-                          comment: "Skipped-upload reason when the benchmark ran against an external endpoint")
-        default:
-            return String(localized: "bench.throughput.upload.skipped.default",
-                          defaultValue: "The server skipped uploading these results.",
-                          comment: "Fallback skipped-upload reason when the server didn't provide one")
-        }
-    }
-}
-
-/// Acceleration features active during the run, rendered verbatim from the
-/// server-supplied labels. Deliberately not localized: these are product names
-/// and a local label table would drift from the server's.
-private struct FeatureFlagChips: View {
-    let flags: [BenchFeatureFlagDTO]
-
-    @Environment(\.brTheme) private var theme
-
-    var body: some View {
-        if !flags.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(String(localized: "bench.throughput.upload.flags.title",
-                            defaultValue: "Acceleration flags",
-                            comment: "Heading above the acceleration-feature chips in the community upload block"))
-                    .font(.brText(11))
-                    .foregroundStyle(theme.textTertiary)
-                FlowRow(spacing: 6) {
-                    ForEach(flags) { flag in
-                        Text(flag.detail.map { "\(flag.label) · \($0)" } ?? flag.label)
-                            .font(.brMono(10.5))
-                            .foregroundStyle(theme.greenDot)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(theme.greenDot.opacity(0.12))
-                            .clipShape(Capsule())
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.bottom, 8)
-        }
-    }
-}
-
-/// Minimal wrapping HStack. SwiftUI has no first-party flow layout below
-/// macOS 13's Layout protocol usage, and the chip count here is small.
-private struct FlowRow: Layout {
-    var spacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0 && x + size.width > maxWidth {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: maxWidth == .infinity ? x : maxWidth, height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

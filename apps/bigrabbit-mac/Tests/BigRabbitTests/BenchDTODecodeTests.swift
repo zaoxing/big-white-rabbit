@@ -1,15 +1,10 @@
-// Covers the bench results envelope's decode contract, in both directions of
-// the app/server version skew.
+// The throughput bench's wire contract and the run state built on it.
 //
-// The forward case matters because `upload_state` gained `feature_flags` and
-// each result gained `system_metrics` when accelerated runs started uploading
-// instead of being withheld.
-//
-// The backward case matters more: `BenchUploadStateDTO.skippedFeatures` is
-// non-optional, so if the server ever stopped sending that key, decoding the
-// whole `BenchResultsResponse` would throw. `ThroughputBenchScreenVM` polls
-// once per second for up to two minutes, so a decode failure there is not one
-// error — it is 120 of them.
+// `ThroughputBenchScreenVM` polls `/results` once a second, so a response
+// that fails to decode is not one error but one per second for the length of
+// the run. The decode tests pin the shape the server sends today and the
+// keys the app must tolerate being absent; the state tests pin when a run
+// counts as over, which is what frees the screen to start another.
 
 import XCTest
 @testable import BigRabbit
@@ -33,15 +28,19 @@ final class BenchDTODecodeTests: XCTestCase {
         return try Data(contentsOf: url)
     }
 
-    // MARK: Current server
+    private func results(status: String, _ rows: String = "[]", error: String = "null") throws -> BenchResultsResponse {
+        let json = """
+        {"bench_id": "b-1", "status": "\(status)", "results": \(rows), "error": \(error)}
+        """
+        return try decoder.decode(BenchResultsResponse.self, from: Data(json.utf8))
+    }
 
-    func testEncodeBenchmarkContextProfile() throws {
+    // MARK: Request
+
+    func testStartRequestSendsOnlyWhatTheServerReads() throws {
         let request = BenchStartRequest(
             modelId: "model",
-            contextProfile: .novelKorean,
-            warmupMode: .ane2048,
-            alignPromptToAne: true,
-            promptLengths: [1024],
+            promptLengths: [1024, 4096],
             generationLength: 128,
             batchSizes: [2]
         )
@@ -51,140 +50,139 @@ final class BenchDTODecodeTests: XCTestCase {
             JSONSerialization.jsonObject(with: encoder.encode(request))
                 as? [String: Any]
         )
-        XCTAssertEqual(object["context_profile"] as? String, "novel_ko")
-        XCTAssertEqual(object["warmup_mode"] as? String, "ane_2048")
-        XCTAssertEqual(object["align_prompt_to_ane"] as? Bool, true)
+        XCTAssertEqual(Set(object.keys),
+                       ["model_id", "prompt_lengths", "generation_length", "batch_sizes"])
+        XCTAssertEqual(object["prompt_lengths"] as? [Int], [1024, 4096])
+        XCTAssertEqual(object["generation_length"] as? Int, 128)
     }
 
-    @MainActor
-    func testThroughputContextDefaultsToPythonCode() {
-        let vm = ThroughputBenchScreenVM()
-        XCTAssertEqual(vm.contextProfile, .codePython)
-        XCTAssertEqual(vm.warmupMode, .quick)
-        XCTAssertFalse(vm.alignPromptToAne)
-        XCTAssertTrue(vm.exportText.hasPrefix("# Context: Code (Python)"))
-    }
+    // MARK: Results
 
-    func testDecodeResultsContextProfile() throws {
-        let json = """
-        {
-            "bench_id": "b-1",
-            "status": "completed",
-            "context_profile": "code_mixed",
-            "results": []
-        }
-        """.data(using: .utf8)!
-        let response = try decoder.decode(BenchResultsResponse.self, from: json)
-        XCTAssertEqual(response.contextProfile, .codeMixed)
-    }
-
-    func testDecodeAcceleratedRun() throws {
+    func testDecodeCurrentServerResults() throws {
         let response = try decoder.decode(
             BenchResultsResponse.self, from: try loadFixture("bench-results")
         )
+        XCTAssertEqual(response.status, "completed")
+        XCTAssertEqual(response.results.count, 3)
 
-        let upload = try XCTUnwrap(response.uploadState)
-        XCTAssertEqual(upload.phase, "done")
-        XCTAssertEqual(upload.successCount, 1)
+        let single = try XCTUnwrap(response.results.first)
+        XCTAssertEqual(single.testType, "single")
+        XCTAssertEqual(single.ttftMs, 820.4)
+        XCTAssertEqual(single.processingTps, 1200.5)
+        XCTAssertEqual(single.peakMemoryBytes, 44_236_247_040)
+        XCTAssertNil(single.failure)
 
-        let flags = try XCTUnwrap(upload.featureFlags)
-        XCTAssertEqual(flags.map(\.key), ["lightning_mtp", "turboquant_kv_4bit"])
-        XCTAssertEqual(flags.first?.label, "Lightning MTP")
-        XCTAssertEqual(flags.first?.detail, "3 draft tokens")
-        // Identifiable uses the key, which the server guarantees unique.
-        XCTAssertEqual(flags.first?.id, "lightning_mtp")
-        XCTAssertNil(flags.last?.detail)
-    }
-
-    func testDecodeSystemMetrics() throws {
-        let response = try decoder.decode(
-            BenchResultsResponse.self, from: try loadFixture("bench-results")
-        )
-        let metrics = try XCTUnwrap(response.results.first?.systemMetrics)
-
-        XCTAssertEqual(metrics.sampleCount, 42)
-        XCTAssertEqual(metrics.intervalS, 1.0)
-        XCTAssertEqual(metrics.cpu?.totalAvg, 38.2)
-        XCTAssertEqual(metrics.cpu?.pAvg, 55.1)
-        XCTAssertEqual(metrics.gpu?.utilMax, 99.0)
-        // Raw OSThermalPressureLevel, not the four-valued Foundation enum.
-        XCTAssertEqual(metrics.thermal?.start, 0)
-        XCTAssertEqual(metrics.thermal?.max, 1)
-        XCTAssertEqual(metrics.memory?.physFootprintPeak, 44.87)
-        XCTAssertEqual(metrics.memory?.totalRam, 128)
-    }
-
-    func testBatchResultCarriesNoSystemMetricsWhenAbsent() throws {
-        let response = try decoder.decode(
-            BenchResultsResponse.self, from: try loadFixture("bench-results")
-        )
         let batch = try XCTUnwrap(response.results.first { $0.testType == "batch" })
-        XCTAssertNil(batch.systemMetrics)
         XCTAssertEqual(batch.batchSize, 4)
+        XCTAssertEqual(batch.tgTps, 180.4)
+        XCTAssertEqual(batch.avgTtftMs, 910.0)
     }
 
-    // MARK: Older server
+    func testFailedTestCarriesItsError() throws {
+        // A test the server could not run arrives with every measurement
+        // null. Without the error it rendered as a row of dashes.
+        let response = try decoder.decode(
+            BenchResultsResponse.self, from: try loadFixture("bench-results")
+        )
+        let failed = try XCTUnwrap(response.results.first { $0.pp == 200_000 && $0.testType == "single" })
 
-    func testDecodeLegacyResponseWithoutNewKeys() throws {
+        XCTAssertNil(failed.ttftMs)
+        XCTAssertEqual(failed.failure,
+                       "ValueError: prompt of 200000 tokens exceeds the context window of 4096")
+    }
+
+    func testEmptyErrorIsNotAFailure() throws {
+        let response = try results(status: "running", """
+        [{"test_type": "single", "pp": 1024, "tg": 8, "error": ""}]
+        """)
+        XCTAssertNil(response.results.first?.failure)
+    }
+
+    func testDecodeResultsWithoutPerRowErrorOrAliases() throws {
+        // Absent keys must decode as nil, not throw.
         let response = try decoder.decode(
             BenchResultsResponse.self, from: try loadFixture("bench-results-legacy")
         )
-
-        let upload = try XCTUnwrap(response.uploadState)
-        XCTAssertEqual(upload.phase, "done")
-        // Absent on an older server — must decode as nil, not throw.
-        XCTAssertNil(upload.featureFlags)
-        XCTAssertEqual(upload.skippedFeatures, [])
-        XCTAssertNil(response.results.first?.systemMetrics)
+        let row = try XCTUnwrap(response.results.first)
+        XCTAssertNil(row.error)
+        XCTAssertNil(row.tgTps)
+        XCTAssertEqual(row.genTps, 62.3)
     }
 
-    func testDecodeSkippedExternalEndpoint() throws {
-        // The only skip reason that survives now that accelerated runs upload.
+    func testDeviceInfoDecodesTheServersKeys() throws {
         let json = """
-        {
-            "bench_id": "b-1",
-            "status": "completed",
-            "results": [],
-            "upload_state": {
-                "phase": "skipped",
-                "results": [],
-                "total": 0,
-                "success_count": 0,
-                "failed_count": 0,
-                "owner_hash": null,
-                "skipped_reason": "external_endpoint",
-                "skipped_features": [],
-                "feature_flags": []
-            }
-        }
-        """.data(using: .utf8)!
-
-        let response = try decoder.decode(BenchResultsResponse.self, from: json)
-        let upload = try XCTUnwrap(response.uploadState)
-        XCTAssertEqual(upload.skippedReason, "external_endpoint")
-        XCTAssertEqual(upload.featureFlags, [])
+        {"machine": "MacBookPro18,2", "chip": "Apple M1 Max", "chip_name": "Apple M1 Max",
+         "memory_gb": 64, "cpu_count": 10, "physical_cpus": 10, "gpu_cores": 24,
+         "memory_bytes": 68719476736, "notes": []}
+        """
+        let device = try decoder.decode(DeviceInfoDTO.self, from: Data(json.utf8))
+        XCTAssertEqual(device.chipName, "Apple M1 Max")
+        XCTAssertEqual(device.memoryGb, 64)
+        XCTAssertEqual(device.gpuCores, 24)
     }
 
-    func testMissingSkippedFeaturesKeyFailsLoudly() {
-        // Documents why the server keeps sending an always-empty
-        // `skipped_features`: without it the whole envelope fails to decode.
-        let json = """
-        {
-            "bench_id": "b-1",
-            "status": "completed",
-            "results": [],
-            "upload_state": {
-                "phase": "done",
-                "results": [],
-                "total": 0,
-                "success_count": 0,
-                "failed_count": 0,
-                "owner_hash": null,
-                "skipped_reason": null
-            }
-        }
-        """.data(using: .utf8)!
+    // MARK: Run state
 
-        XCTAssertThrowsError(try decoder.decode(BenchResultsResponse.self, from: json))
+    func testTerminalStatuses() {
+        for status in ["completed", "cancelled", "failed", "Completed"] {
+            XCTAssertTrue(ThroughputBenchScreenVM.isTerminal(status: status), status)
+        }
+        for status in ["running", "cancelling", ""] {
+            XCTAssertFalse(ThroughputBenchScreenVM.isTerminal(status: status), status)
+        }
+    }
+
+    @MainActor
+    func testCancelHoldsTheRunUntilTheServerConfirms() throws {
+        // The server stops only between tests. Until it has, a new run is
+        // refused as "still running", so the screen must not offer one.
+        let vm = ThroughputBenchScreenVM()
+        vm.selectedModelId = "model"
+        XCTAssertTrue(vm.canRun)
+
+        vm.markStarted(benchId: "b-1")
+        vm.markCancelling()
+        XCTAssertTrue(vm.running)
+        XCTAssertTrue(vm.cancelling)
+        XCTAssertFalse(vm.canRun)
+
+        // Still mid-test: nothing changes.
+        XCTAssertFalse(vm.absorb(try results(status: "running")))
+        XCTAssertTrue(vm.cancelling)
+        XCTAssertFalse(vm.canRun)
+
+        // Terminal: the screen is free again.
+        XCTAssertTrue(vm.absorb(try results(status: "cancelled")))
+        XCTAssertFalse(vm.running)
+        XCTAssertFalse(vm.cancelling)
+        XCTAssertTrue(vm.canRun)
+    }
+
+    @MainActor
+    func testCompletedRunEndsPollingAndKeepsItsRows() throws {
+        let vm = ThroughputBenchScreenVM()
+        vm.markStarted(benchId: "3f9c1a2b7d4e")
+
+        let response = try decoder.decode(
+            BenchResultsResponse.self, from: try loadFixture("bench-results")
+        )
+        XCTAssertTrue(vm.absorb(response), "a completed run must stop the poll")
+
+        XCTAssertFalse(vm.running)
+        XCTAssertEqual(vm.singleResults.map(\.pp), [1024, 200_000])
+        XCTAssertEqual(vm.batchResults.map(\.batchSize), [4])
+        // The failed test is named in the export rather than dashed out.
+        XCTAssertTrue(vm.exportText.contains("pp 200000 / tg 128\tfailed: ValueError"))
+        XCTAssertFalse(vm.exportText.contains("# Context"))
+    }
+
+    @MainActor
+    func testFailedRunSurfacesTheServersError() throws {
+        let vm = ThroughputBenchScreenVM()
+        vm.markStarted(benchId: "b-1")
+
+        XCTAssertTrue(vm.absorb(try results(status: "failed", error: "\"RuntimeError: engine stopped\"")))
+        XCTAssertFalse(vm.running)
+        XCTAssertEqual(vm.lastError, "RuntimeError: engine stopped")
     }
 }

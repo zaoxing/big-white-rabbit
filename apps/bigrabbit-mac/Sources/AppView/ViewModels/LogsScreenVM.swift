@@ -4,9 +4,7 @@ import SwiftUI
 @Observable
 final class LogsScreenVM {
     var lines: Int = 100
-    var selectedFile: String = ""
     var logText: String = ""
-    var availableFiles: [String] = []
     var lastError: String?
     private(set) var isLoading: Bool = false
     private(set) var totalLines: Int = 0
@@ -22,17 +20,6 @@ final class LogsScreenVM {
         return String(localized: "logs.subtitle.line_count",
                       defaultValue: "Lines: \(totalLines)",
                       comment: "Section header subtitle on the Logs screen; placeholder is the total number of log lines")
-    }
-
-    var fileOptions: [(String, String)] {
-        availableFiles.map { name in
-            let label = name == "server.log"
-                ? String(localized: "logs.file.current",
-                         defaultValue: "server.log (current)",
-                         comment: "Popup label for the active server log file in the Logs screen file selector")
-                : name
-            return (name, label)
-        }
     }
 
     func start(client: BRClient) async {
@@ -71,15 +58,10 @@ final class LogsScreenVM {
         isLoading = true
         defer { isLoading = false }
 
-        let file = selectedFile.isEmpty ? nil : selectedFile
         do {
-            let dto = try await client.getLogs(lines: lines, file: file)
+            let dto = try await client.getLogs(lines: lines)
             self.logText = dto.logs
             self.totalLines = dto.totalLines
-            self.availableFiles = dto.availableFiles
-            if selectedFile.isEmpty {
-                self.selectedFile = dto.logFile
-            }
             self.lastError = nil
         } catch {
             self.lastError = error.brDescription

@@ -48,12 +48,10 @@ struct ContextBenchScreen: View {
                 selectedModelId: $vm.selectedModelId,
                 targetTokens: $vm.targetTokens,
                 targetOptions: vm.availableTargetOptions,
-                prefillPriority: vm.prefillPriority,
                 running: vm.running,
                 canRun: vm.canRun,
                 onRun: { vm.runBenchmark(client: services.client) },
-                onCancel: { vm.cancelBenchmark(client: services.client) },
-                onPriorityChange: { vm.setPrefillPriority($0, client: services.client) }
+                onCancel: { vm.cancelBenchmark(client: services.client) }
             )
 
             if vm.running {
@@ -88,12 +86,10 @@ private struct ConfigurationSection: View {
     @Binding var selectedModelId: String
     @Binding var targetTokens: Int
     let targetOptions: [Int]
-    let prefillPriority: String
     let running: Bool
     let canRun: Bool
     let onRun: () -> Void
     let onCancel: () -> Void
-    let onPriorityChange: (String) -> Void
 
     var body: some View {
         SectionHeader(
@@ -134,32 +130,6 @@ private struct ConfigurationSection: View {
                     options: targetOptions.map {
                         (value: $0, label: "\($0 / 1024)k")
                     }
-                )
-                .disabled(running)
-            }
-
-            Row(label: String(localized: "bench.context.row.priority.label",
-                              defaultValue: "Prefill Priority",
-                              comment: "Row label for the prefill priority segmented control on the Context Bench screen"),
-                sublabel: String(localized: "bench.context.row.priority.sub",
-                                 defaultValue: "Mirrors the global setting and saves immediately — serving uses the same mode, so the measured value stays valid",
-                                 comment: "Sublabel explaining the Context Bench prefill priority control mirrors the global setting")) {
-                Segmented(
-                    selection: Binding(
-                        get: { prefillPriority },
-                        set: { onPriorityChange($0) }
-                    ),
-                    options: [
-                        (value: "context",
-                         label: String(localized: "prefill_priority.option.max_context",
-                                       defaultValue: "Max Context",
-                                       comment: "Prefill priority option that favors the largest context")),
-                        (value: "speed",
-                         label: String(localized: "prefill_priority.option.speed",
-                                       defaultValue: "Speed",
-                                       comment: "Prefill priority option that favors prefill speed")),
-                    ],
-                    icons: ["arrow.up.left.and.arrow.down.right", "speedometer"]
                 )
                 .disabled(running)
             }

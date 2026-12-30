@@ -1,10 +1,6 @@
-// The ProfileDTO/TemplateListResponse pair is the contract with the
-// Python admin API. `/admin/api/profile-templates` now returns
-// user-created templates only — the shipped built-ins were retired in
-// favor of the client-side preset bundle. The DTO still tolerates
-// `is_builtin: true` decode for back-compat with stale disk state and
-// older server builds, and `created_at`/`updated_at` remain nullable
-// because user templates may persist without stamps in legacy state.
+// ProfileDTO is the contract with the server's per-model profile endpoints.
+// It tolerates `is_builtin: true` and null `created_at`/`updated_at` from
+// older saved state.
 
 import XCTest
 @testable import BigRabbit
@@ -64,43 +60,6 @@ final class ProfileDTODecodeTests: XCTestCase {
         XCTAssertEqual(dto.createdAt, "2026-05-12T10:00:00+00:00")
         XCTAssertEqual(dto.updatedAt, "2026-05-12T10:00:00+00:00")
         XCTAssertEqual(dto.isBuiltin, false)
-    }
-
-    func testTemplateListDecodes() throws {
-        // After the builtin-template retirement, the templates list is
-        // user-created entries only. The DTO still tolerates the legacy
-        // `is_builtin: true` shape from stale state — included here as
-        // a back-compat smoke test, not a current API behavior.
-        let json = """
-        {
-            "templates": [
-                {
-                    "name": "legacy-shipped",
-                    "display_name": "Legacy Shipped",
-                    "description": "decode back-compat only",
-                    "created_at": null,
-                    "updated_at": null,
-                    "settings": {"temperature": 1.0},
-                    "is_builtin": true
-                },
-                {
-                    "name": "my-tuned",
-                    "display_name": "My Tuned",
-                    "description": null,
-                    "created_at": "2026-05-12T10:00:00+00:00",
-                    "updated_at": "2026-05-12T10:00:00+00:00",
-                    "settings": {"temperature": 0.3},
-                    "is_builtin": false
-                }
-            ]
-        }
-        """.data(using: .utf8)!
-
-        let resp = try decoder.decode(TemplateListResponse.self, from: json)
-        XCTAssertEqual(resp.templates.count, 2)
-        XCTAssertEqual(resp.templates[0].isBuiltin, true)
-        XCTAssertEqual(resp.templates[1].isBuiltin, false)
-        XCTAssertEqual(resp.templates[1].createdAt, "2026-05-12T10:00:00+00:00")
     }
 
     func testModelProfileWithExposeAsModelDecodes() throws {

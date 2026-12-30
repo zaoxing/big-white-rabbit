@@ -71,7 +71,25 @@ final class BRBackendContractTests: XCTestCase {
     }
 
     func testDeviceInfoDecodes() throws {
-        _ = try decode(DeviceInfoDTO.self, "br-device-info")
+        let info = try decode(DeviceInfoDTO.self, "br-device-info")
+        // The bench screens print these; all three are optional, so a
+        // fixture without them would still decode and prove nothing.
+        XCTAssertEqual(info.chipName, "Apple M1 Max")
+        XCTAssertEqual(info.memoryGb, 64)
+        XCTAssertEqual(info.gpuCores, 24)
+    }
+
+    func testApiStatusCarriesTheMenubarCounters() throws {
+        // The menubar poller decodes /api/status with its own key mapping,
+        // and every field is optional: assert the values, not just success.
+        let stats = try JSONDecoder().decode(
+            MenubarStatsPoller.Stats.self, from: try fixture("br-api-status"))
+        XCTAssertEqual(stats.totalRequests, 4)
+        XCTAssertEqual(stats.totalPromptTokens, 1200)
+        XCTAssertEqual(stats.totalCachedTokens, 300)
+        XCTAssertEqual(stats.cacheEfficiency, 0.25)
+        XCTAssertEqual(stats.avgPrefillTps, 812.5)
+        XCTAssertEqual(stats.avgGenerationTps, 96.4)
     }
 
     // MARK: - Models screen
@@ -84,10 +102,6 @@ final class BRBackendContractTests: XCTestCase {
         }
     }
 
-    func testModelSettingsDecodes() throws {
-        _ = try decode(ModelSettingsDTO.self, "br-model-settings")
-    }
-
     // MARK: - Server screen
 
     func testGlobalSettingsDecodes() throws {
@@ -98,7 +112,7 @@ final class BRBackendContractTests: XCTestCase {
 
     func testLogsDecodes() throws {
         let logs = try decode(LogsDTO.self, "br-logs")
-        XCTAssertFalse(logs.logFile.isEmpty)
+        XCTAssertFalse(logs.logs.isEmpty)
     }
 
     // MARK: - Usage history

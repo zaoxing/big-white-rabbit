@@ -103,8 +103,6 @@ struct AppView: View {
         switch section {
         case .server:       ServerScreen()
         case .appearance:   AppearanceScreen()
-        case .network:      NetworkScreen()
-        case .performance:  PerformanceScreen()
         case .status:       StatusScreen()
         case .logs:         LogsScreen()
         case .models:
@@ -115,11 +113,9 @@ struct AppView: View {
             }
         case .downloads:    DownloadsScreen()
         case .integrations: IntegrationsScreen()
-        case .quantization: QuantizationScreen()
         case .throughputBench: ThroughputBenchScreen(vm: services.throughputBench)
-        case .accuracyBench:   AccuracyBenchScreen(vm: services.accuracyBench)
         case .contextBench:    ContextBenchScreen(vm: services.contextBench)
-        case .security:     SecurityScreen()
+        case .safety:       SafetyScreen()
         case .about:        AboutScreen()
         }
     }
@@ -449,8 +445,6 @@ private struct SettingsSidebar: View {
                 SidebarRow(section: .status)
                 SidebarRow(section: .appearance)
                 SidebarRow(section: .server)
-                SidebarRow(section: .network)
-                SidebarRow(section: .performance)
                 SidebarRow(section: .logs)
             } header: {
                 Text(String(localized: "sidebar.group.server",
@@ -461,7 +455,6 @@ private struct SettingsSidebar: View {
                 SidebarRow(section: .models)
                 SidebarRow(section: .downloads)
                 SidebarRow(section: .integrations)
-                SidebarRow(section: .quantization)
             } header: {
                 Text(String(localized: "sidebar.group.models",
                             defaultValue: "Models",
@@ -469,7 +462,6 @@ private struct SettingsSidebar: View {
             }
             Section {
                 SidebarRow(section: .throughputBench)
-                SidebarRow(section: .accuracyBench)
                 SidebarRow(section: .contextBench)
             } header: {
                 Text(String(localized: "sidebar.group.benchmark",
@@ -477,7 +469,7 @@ private struct SettingsSidebar: View {
                             comment: "Sidebar group heading for accuracy + throughput bench screens"))
             }
             Section {
-                SidebarRow(section: .security)
+                SidebarRow(section: .safety)
                 SidebarRow(section: .about)
             } header: {
                 Text(String(localized: "sidebar.group.general",
@@ -511,7 +503,6 @@ private struct ContentScaffold<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     @Environment(\.brTheme) private var theme
-    @Environment(AppServices.self) private var services
 
     private var titleText: String { detailTitle ?? section.title }
 
@@ -525,39 +516,18 @@ private struct ContentScaffold<Content: View>: View {
                     .padding(.bottom, 18)
                     .background(theme.windowBg)
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        content()
-                        // Wrap title + content together in a single max-width
-                        // frame so the section title and the cards share the
-                        // same left edge (Settings.app pattern: large title
-                        // sits flush with content, not offset).
-                            .frame(maxWidth: 720, alignment: .topLeading)
-                            .frame(maxWidth: .infinity, alignment: .top)
-                            .padding(.bottom, 36)
-                    }
-                    // Deep-link scroll: when another screen (e.g. the
-                    // per-model "Edit on Server →" link) requested a
-                    // jump to a named anchor *inside the section we just
-                    // switched to*, scroll there once the inner view has
-                    // had a runloop tick to lay out. The id includes
-                    // both section and anchor so re-requesting the same
-                    // anchor in the same section still fires.
-                    .task(id: ScrollAnchorKey(section: section,
-                                              anchor: services.requestedServerAnchor)) {
-                        guard let anchor = services.requestedServerAnchor,
-                              section == .server else { return }
-                        // One render cycle to let ServerScreen mount its
-                        // SectionHeader with the `.id()` we're targeting.
-                        try? await Task.sleep(nanoseconds: 60_000_000)
-                        withAnimation(.easeInOut(duration: 0.25)) {
-                            proxy.scrollTo(anchor.rawValue, anchor: .top)
-                        }
-                        services.requestedServerAnchor = nil
-                    }
-                    .scrollContentBackground(.hidden)
-                    .background(theme.windowBg)
+                ScrollView {
+                    content()
+                    // Wrap title + content together in a single max-width
+                    // frame so the section title and the cards share the
+                    // same left edge (Settings.app pattern: large title
+                    // sits flush with content, not offset).
+                        .frame(maxWidth: 720, alignment: .topLeading)
+                        .frame(maxWidth: .infinity, alignment: .top)
+                        .padding(.bottom, 36)
                 }
+                .scrollContentBackground(.hidden)
+                .background(theme.windowBg)
             }
         }
         .navigationTitle(titleText)
@@ -590,14 +560,6 @@ private struct ToolbarHeightKeeper: ViewModifier {
             }
         }
     }
-}
-
-/// Composite identity used by `ContentScaffold`'s deep-link scroll
-/// `.task(id:)` so the scroll fires whenever either the section or the
-/// anchor changes — and re-fires if the same anchor is requested twice.
-private struct ScrollAnchorKey: Equatable {
-    let section: AppSection
-    let anchor: ServerAnchor?
 }
 
 #Preview("AppView — light") {

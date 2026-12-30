@@ -26,42 +26,14 @@ import XCTest
 
 private final class MenubarStatsRequestRecorder: @unchecked Sendable {
     private let lock = NSLock()
-    private var activityRequestCount = 0
-    private var activityResponseStatusCode = 200
     private var publicStatusResponseStatusCode = 200
     private var updateNotificationCount = 0
 
     func reset() {
         lock.lock()
         defer { lock.unlock() }
-        activityRequestCount = 0
-        activityResponseStatusCode = 200
         publicStatusResponseStatusCode = 200
         updateNotificationCount = 0
-    }
-
-    func recordActivityRequest() {
-        lock.lock()
-        defer { lock.unlock() }
-        activityRequestCount += 1
-    }
-
-    func recordedActivityRequestCount() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return activityRequestCount
-    }
-
-    func setActivityResponseStatusCode(_ statusCode: Int) {
-        lock.lock()
-        defer { lock.unlock() }
-        activityResponseStatusCode = statusCode
-    }
-
-    func currentActivityResponseStatusCode() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return activityResponseStatusCode
     }
 
     func setPublicStatusResponseStatusCode(_ statusCode: Int) {
@@ -96,14 +68,6 @@ private final class MenubarStatsURLProtocol: URLProtocol, @unchecked Sendable {
         requestRecorder.reset()
     }
 
-    static func recordedActivityRequestCount() -> Int {
-        requestRecorder.recordedActivityRequestCount()
-    }
-
-    static func setActivityResponseStatusCode(_ statusCode: Int) {
-        requestRecorder.setActivityResponseStatusCode(statusCode)
-    }
-
     static func setPublicStatusResponseStatusCode(_ statusCode: Int) {
         requestRecorder.setPublicStatusResponseStatusCode(statusCode)
     }
@@ -130,46 +94,25 @@ private final class MenubarStatsURLProtocol: URLProtocol, @unchecked Sendable {
             return
         }
 
-        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let scope = components?.queryItems?.first(where: { $0.name == "scope" })?.value
-        let statusCode: Int
-        if url.path == "/api/status" {
-            statusCode = Self.requestRecorder.currentPublicStatusResponseStatusCode()
-        } else if url.path == "/admin/api/activity" {
-            Self.requestRecorder.recordActivityRequest()
-            statusCode = Self.requestRecorder.currentActivityResponseStatusCode()
-        } else {
-            statusCode = 200
+        let statusCode = url.path == "/api/status"
+            ? Self.requestRecorder.currentPublicStatusResponseStatusCode()
+            : 404
+        // What GET /api/status answers: counters since server start, with
+        // the cache share as a 0–1 ratio, and no per-request progress.
+        let payload = #"""
+        {
+          "status": "ok",
+          "total_requests": 3,
+          "total_prompt_tokens": 99,
+          "total_cached_tokens": 33,
+          "cache_efficiency": 0.3333,
+          "avg_prefill_tps": 512.3,
+          "avg_generation_tps": 48.7,
+          "active_models": {"models": [
+            {"id": "model-a", "loaded": true, "in_flight": 0, "decode_calls": 12}
+          ]}
         }
-        let payload: String
-        switch (url.path, scope) {
-        case ("/api/status", _):
-            payload = #"{"total_prompt_tokens":99}"#
-        case ("/admin/api/activity", _):
-            payload = #"""
-            {
-              "active_models": {
-                "models": [
-                  {
-                    "id": "Laguna XS.2",
-                    "generating": [
-                      {
-                        "request_id": "generation-1",
-                        "generated_tokens": 128,
-                        "tokens_per_second": 42.1,
-                        "elapsed_seconds": 3.0
-                      }
-                    ]
-                  }
-                ]
-              }
-            }
-            """#
-        case ("/admin/api/stats", "alltime"):
-            payload = #"{"total_requests":3}"#
-        default:
-            payload = "{}"
-        }
+        """#
 
         let response = HTTPURLResponse(
             url: url,
@@ -211,140 +154,35 @@ final class MenubarControllerPortTests: XCTestCase {
         XCTAssertEqual(env["BR_SUPERVISED"], "menubar")
     }
 
-    func testLiveActivityPrioritizesPrefillOverGeneration() throws {
-        let data = try XCTUnwrap(
-            """
-            {
-              "active_models": {
-                "models": [
-                  {
-                    "id": "Laguna XS.2",
-                    "prefilling": [
-                      {
-                        "request_id": "prefill-1",
-                        "processed": 12000,
-                        "total": 32000,
-                        "speed": 321.4,
-                        "eta": 46.9
-                      }
-                    ],
-                    "generating": [
-                      {
-                        "request_id": "generation-1",
-                        "generated_tokens": 128,
-                        "tokens_per_second": 42.1,
-                        "elapsed_seconds": 3.0
-                      }
-                    ]
-                  }
-                ],
-                "total_waiting_requests": 2
-              }
-            }
-            """.data(using: .utf8)
-        )
-
-        let stats = try JSONDecoder().decode(MenubarStatsPoller.Stats.self, from: data)
-        let activity = try XCTUnwrap(stats.liveActivity)
-
-        XCTAssertEqual(activity.menuBarTitle, "PP 38% · 12k/32k")
-        XCTAssertEqual(activity.detail, "Laguna XS.2 · 321 tok/s · 47s left")
-    }
-
-    func testLiveActivityShowsGenerationWhenNoPrefillIsActive() throws {
-        let data = try XCTUnwrap(
-            """
-            {
-              "active_models": {
-                "models": [
-                  {
-                    "id": "Laguna XS.2",
-                    "generating": [
-                      {
-                        "request_id": "generation-1",
-                        "generated_tokens": 128,
-                        "tokens_per_second": 42.1,
-                        "elapsed_seconds": 3.0
-                      }
-                    ]
-                  }
-                ]
-              }
-            }
-            """.data(using: .utf8)
-        )
-
-        let stats = try JSONDecoder().decode(MenubarStatsPoller.Stats.self, from: data)
-        let activity = try XCTUnwrap(stats.liveActivity)
-
-        XCTAssertEqual(activity.menuBarTitle, "GEN 42.1 tok/s")
-        XCTAssertEqual(activity.detail, "Laguna XS.2 · 128 tok · 3s")
-    }
-
-    func testLiveActivityShowsQueuedRequestsWhenNoRequestIsRunning() throws {
-        let data = try XCTUnwrap(
-            """
-            {
-              "active_models": {
-                "models": [],
-                "total_waiting_requests": 2
-              }
-            }
-            """.data(using: .utf8)
-        )
-
-        let stats = try JSONDecoder().decode(MenubarStatsPoller.Stats.self, from: data)
-        let activity = try XCTUnwrap(stats.liveActivity)
-
-        XCTAssertEqual(activity.menuBarTitle, "WAIT 2")
-        XCTAssertEqual(activity.detail, "2 queued requests")
-    }
-
-    func testLiveActivityShowsNonStreamingEngineWork() throws {
-        let data = try XCTUnwrap(
-            """
-            {
-              "active_models": {
-                "models": [
-                  {
-                    "id": "embed-model",
-                    "activities": [
-                      {
-                        "kind": "embedding",
-                        "detail": "Embedding",
-                        "elapsed_seconds": 12.0
-                      }
-                    ]
-                  }
-                ]
-              }
-            }
-            """.data(using: .utf8)
-        )
-
-        let stats = try JSONDecoder().decode(MenubarStatsPoller.Stats.self, from: data)
-        let activity = try XCTUnwrap(stats.liveActivity)
-
-        XCTAssertEqual(activity.menuBarTitle, "RUN 12s")
-        XCTAssertEqual(activity.detail, "embed-model · Embedding · 12s")
-    }
-
-    func testRefreshOnceLoadsLiveActivityFromActivityEndpoint() async {
+    func testRefreshOnceDecodesServingCountersFromStatus() async {
         let sessionConfiguration = URLSessionConfiguration.ephemeral
         sessionConfiguration.protocolClasses = [MenubarStatsURLProtocol.self]
         let poller = MenubarStatsPoller(
             baseURL: URL(string: "http://br.test")!,
-            apiKey: "test-key",
             sessionConfiguration: sessionConfiguration
         )
-        poller.setEnabledMetrics(EnabledMetrics(live: true, average: false, alltime: false))
 
         await poller.refreshOnce()
 
-        XCTAssertEqual(poller.sessionStats?.totalPromptTokens, 99)
-        XCTAssertEqual(poller.liveStats?.liveActivity?.menuBarTitle, "GEN 42.1 tok/s")
-        XCTAssertEqual(poller.alltimeStats?.totalRequests, 3)
-        XCTAssertEqual(MenubarStatsURLProtocol.recordedActivityRequestCount(), 1)
+        let stats = poller.sessionStats
+        XCTAssertTrue(poller.lastTickWasSuccess)
+        XCTAssertEqual(stats?.totalRequests, 3)
+        XCTAssertEqual(stats?.totalPromptTokens, 99)
+        XCTAssertEqual(stats?.totalCachedTokens, 33)
+        XCTAssertEqual(stats?.cacheEfficiency, 0.3333)
+        // The AVG item and the Serving Stats rows read these two.
+        let rates = MenubarMetricsStore.averageRates(from: stats)
+        XCTAssertEqual(rates?.promptTps, 512.3)
+        XCTAssertEqual(rates?.generationTps, 48.7)
+    }
+
+    func testCacheRatioPrintsAsPercentage() {
+        // `cache_efficiency` is a 0–1 ratio; printing it unscaled showed
+        // "0.3%" for a third of the prompt served from cache.
+        XCTAssertEqual(MenubarController.percent(ratio: 0.3333), "33.3%")
+        XCTAssertEqual(MenubarController.percent(ratio: 0), "0.0%")
+        XCTAssertEqual(MenubarController.percent(ratio: 1), "100.0%")
+        XCTAssertEqual(MenubarController.percent(ratio: nil), "—")
     }
 
     func testPollingFollowsRefreshIntervalOnlyWhileAMetricItemIsEnabled() {
@@ -352,14 +190,11 @@ final class MenubarControllerPortTests: XCTestCase {
         defaults.removeObject(forKey: MenubarMetricPrefs.refreshIntervalKey)
         defer { defaults.removeObject(forKey: MenubarMetricPrefs.refreshIntervalKey) }
 
-        let poller = MenubarStatsPoller(
-            baseURL: URL(string: "http://br.test")!,
-            apiKey: "test-key"
-        )
+        let poller = MenubarStatsPoller(baseURL: URL(string: "http://br.test")!)
 
         XCTAssertEqual(poller.currentPollingInterval, 2.0)
 
-        poller.setEnabledMetrics(EnabledMetrics(live: true, average: false, alltime: false))
+        poller.setEnabledMetrics(EnabledMetrics(average: true))
         XCTAssertEqual(poller.currentPollingInterval, 1.0, "absent pref defaults to 1 s")
 
         defaults.set(0.5, forKey: MenubarMetricPrefs.refreshIntervalKey)
@@ -368,31 +203,11 @@ final class MenubarControllerPortTests: XCTestCase {
         defaults.set(42.0, forKey: MenubarMetricPrefs.refreshIntervalKey)
         XCTAssertEqual(poller.currentPollingInterval, 1.0, "out-of-set values clamp to 1 s")
 
-        poller.setEnabledMetrics(EnabledMetrics(live: false, average: true, alltime: false))
         defaults.set(3.0, forKey: MenubarMetricPrefs.refreshIntervalKey)
-        XCTAssertEqual(
-            poller.currentPollingInterval, 3.0,
-            "any enabled metric item drives the configured cadence, not just live"
-        )
+        XCTAssertEqual(poller.currentPollingInterval, 3.0)
 
-        poller.setEnabledMetrics(EnabledMetrics(live: false, average: false, alltime: false))
+        poller.setEnabledMetrics(EnabledMetrics(average: false))
         XCTAssertEqual(poller.currentPollingInterval, 2.0)
-    }
-
-    func testRefreshOnceLoadsActivityWithoutAPIKeyWhenServerAllowsIt() async {
-        let sessionConfiguration = URLSessionConfiguration.ephemeral
-        sessionConfiguration.protocolClasses = [MenubarStatsURLProtocol.self]
-        let poller = MenubarStatsPoller(
-            baseURL: URL(string: "http://br.test")!,
-            apiKey: nil,
-            sessionConfiguration: sessionConfiguration
-        )
-        poller.setEnabledMetrics(EnabledMetrics(live: true, average: false, alltime: false))
-
-        await poller.refreshOnce()
-
-        XCTAssertEqual(poller.liveStats?.liveActivity?.menuBarTitle, "GEN 42.1 tok/s")
-        XCTAssertEqual(MenubarStatsURLProtocol.recordedActivityRequestCount(), 1)
     }
 
     func testRefreshOncePostsOneConsolidatedUpdateNotification() async {
@@ -400,10 +215,8 @@ final class MenubarControllerPortTests: XCTestCase {
         sessionConfiguration.protocolClasses = [MenubarStatsURLProtocol.self]
         let poller = MenubarStatsPoller(
             baseURL: URL(string: "http://br.test")!,
-            apiKey: "test-key",
             sessionConfiguration: sessionConfiguration
         )
-        poller.setEnabledMetrics(EnabledMetrics(live: true, average: false, alltime: false))
         let observer = NotificationCenter.default.addObserver(
             forName: MenubarStatsPoller.didUpdateNotification,
             object: poller,
@@ -418,67 +231,11 @@ final class MenubarControllerPortTests: XCTestCase {
         XCTAssertEqual(MenubarStatsURLProtocol.recordedUpdateNotificationCount(), 1)
     }
 
-    func testRefreshOnceSkipsLiveAdminStatsWhenActivityDisplayIsDisabled() async {
-        let sessionConfiguration = URLSessionConfiguration.ephemeral
-        sessionConfiguration.protocolClasses = [MenubarStatsURLProtocol.self]
-        let poller = MenubarStatsPoller(
-            baseURL: URL(string: "http://br.test")!,
-            apiKey: "test-key",
-            sessionConfiguration: sessionConfiguration
-        )
-
-        poller.setEnabledMetrics(EnabledMetrics(live: false, average: false, alltime: false))
-        await poller.refreshOnce()
-
-        XCTAssertEqual(poller.sessionStats?.totalPromptTokens, 99)
-        XCTAssertNil(poller.liveStats)
-        XCTAssertEqual(MenubarStatsURLProtocol.recordedActivityRequestCount(), 0)
-    }
-
-    func testRefreshOnceClearsLiveActivityAfterActivityFailure() async {
-        let sessionConfiguration = URLSessionConfiguration.ephemeral
-        sessionConfiguration.protocolClasses = [MenubarStatsURLProtocol.self]
-        let poller = MenubarStatsPoller(
-            baseURL: URL(string: "http://br.test")!,
-            apiKey: "test-key",
-            sessionConfiguration: sessionConfiguration
-        )
-        poller.setEnabledMetrics(EnabledMetrics(live: true, average: false, alltime: false))
-
-        await poller.refreshOnce()
-        XCTAssertNotNil(poller.liveStats?.liveActivity)
-
-        MenubarStatsURLProtocol.setActivityResponseStatusCode(500)
-        await poller.refreshOnce()
-
-        XCTAssertNil(poller.liveStats)
-    }
-
-    func testRefreshOnceClearsLiveActivityAfterPublicStatusFailure() async {
-        let sessionConfiguration = URLSessionConfiguration.ephemeral
-        sessionConfiguration.protocolClasses = [MenubarStatsURLProtocol.self]
-        let poller = MenubarStatsPoller(
-            baseURL: URL(string: "http://br.test")!,
-            apiKey: "test-key",
-            sessionConfiguration: sessionConfiguration
-        )
-        poller.setEnabledMetrics(EnabledMetrics(live: true, average: false, alltime: false))
-
-        await poller.refreshOnce()
-        XCTAssertNotNil(poller.liveStats?.liveActivity)
-
-        MenubarStatsURLProtocol.setPublicStatusResponseStatusCode(500)
-        await poller.refreshOnce()
-
-        XCTAssertNil(poller.liveStats)
-    }
-
     func testRefreshOncePostsExactlyOneNotificationWhenServerGoesAway() async {
         let sessionConfiguration = URLSessionConfiguration.ephemeral
         sessionConfiguration.protocolClasses = [MenubarStatsURLProtocol.self]
         let poller = MenubarStatsPoller(
             baseURL: URL(string: "http://br.test")!,
-            apiKey: "test-key",
             sessionConfiguration: sessionConfiguration
         )
         let observer = NotificationCenter.default.addObserver(
@@ -585,57 +342,23 @@ final class MenubarControllerPortTests: XCTestCase {
 
     // MARK: - webAdminURL
     //
-    // The "Open Web Dashboard" menubar item routes through the server's
-    // /admin/auto-login endpoint so the dashboard opens without the manual
-    // login form. The action method itself needs a live NSStatusBar, so we
-    // test the pure URL builder it delegates to.
+    // "Open Web Dashboard" and the AVG popover's Dashboard button open the
+    // dashboard page itself. The action method needs a live NSStatusBar, so
+    // we test the pure URL builder it delegates to.
 
-    func testWebAdminURLUsesAutoLoginWithRedirect() throws {
-        let url = try XCTUnwrap(
-            MenubarController.webAdminURL(host: "127.0.0.1", port: 1919, apiKey: "secret")
-        )
-        let comps = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        XCTAssertEqual(comps.scheme, "http")
-        XCTAssertEqual(comps.host, "127.0.0.1")
-        XCTAssertEqual(comps.port, 1919)
-        XCTAssertEqual(comps.path, "/admin/auto-login")
-        let items = comps.queryItems ?? []
-        XCTAssertEqual(items.first { $0.name == "redirect" }?.value, "/admin/dashboard")
-        XCTAssertEqual(items.first { $0.name == "key" }?.value, "secret")
+    func testWebAdminURLOpensTheDashboardPage() throws {
+        let url = try XCTUnwrap(MenubarController.webAdminURL(host: "127.0.0.1", port: 8964))
+        XCTAssertEqual(url.absoluteString, "http://127.0.0.1:8964/admin/dashboard")
+    }
+
+    func testWebAdminURLNormalizesWildcardBind() throws {
+        let url = try XCTUnwrap(MenubarController.webAdminURL(host: "0.0.0.0", port: 1919))
+        XCTAssertEqual(url.absoluteString, "http://127.0.0.1:1919/admin/dashboard")
     }
 
     func testWebAdminURLBuildsIPv6Host() throws {
-        let url = try XCTUnwrap(
-            MenubarController.webAdminURL(host: "[::1]", port: 1919, apiKey: nil)
-        )
-        XCTAssertTrue(url.absoluteString.hasPrefix("http://[::1]:1919/admin/auto-login"))
-    }
-
-    func testWebAdminURLPercentEncodesKey() throws {
-        // A key with URL-reserved characters must survive intact — raw
-        // string interpolation would corrupt it; URLComponents encodes it.
-        let url = try XCTUnwrap(
-            MenubarController.webAdminURL(host: "127.0.0.1", port: 1919, apiKey: "a+b/c&d")
-        )
-        // The decoded query item value round-trips to the original key.
-        let comps = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        XCTAssertEqual(comps.queryItems?.first { $0.name == "key" }?.value, "a+b/c&d")
-        // And the raw URL string carries the encoded form, not the literal.
-        XCTAssertTrue(url.absoluteString.contains("key=a%2Bb/c%26d"),
-                      "key should be percent-encoded in the URL string, got \(url.absoluteString)")
-    }
-
-    func testWebAdminURLOmitsKeyWhenMissing() throws {
-        for key in [nil, ""] as [String?] {
-            let url = try XCTUnwrap(
-                MenubarController.webAdminURL(host: "127.0.0.1", port: 1919, apiKey: key)
-            )
-            let comps = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
-            XCTAssertNil(comps.queryItems?.first { $0.name == "key" },
-                         "empty/nil key must not emit a key= param (server redirects to login instead)")
-            XCTAssertEqual(comps.queryItems?.first { $0.name == "redirect" }?.value,
-                           "/admin/dashboard")
-        }
+        let url = try XCTUnwrap(MenubarController.webAdminURL(host: "[::1]", port: 1919))
+        XCTAssertEqual(url.absoluteString, "http://[::1]:1919/admin/dashboard")
     }
 
     // MARK: - menuAvailability

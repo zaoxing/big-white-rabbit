@@ -127,25 +127,16 @@ final class MenubarControllerModelsTests: XCTestCase {
 
     // MARK: - partitionForMenu
 
-    func testPartitionForMenuSplitsLoadedFavoritesAndLibrary() {
+    func testPartitionForMenuSplitsLoadedAndLibrary() {
         let models = [
             makeModel("c"),
             makeModel("b", loaded: true),
-            makeModel("a", isFavorite: true),
+            makeModel("a"),
             makeModel("d", isLoading: true),
         ]
-        let (loaded, favorites, library) = MenubarController.partitionForMenu(models)
+        let (loaded, library) = MenubarController.partitionForMenu(models)
         XCTAssertEqual(loaded.map(\.id), ["b", "d"])
-        XCTAssertEqual(favorites.map(\.id), ["a"])
-        XCTAssertEqual(library.map(\.id), ["c"])
-    }
-
-    func testPartitionForMenuKeepsLoadedFavoriteOnlyInLoaded() {
-        let models = [makeModel("a", loaded: true, isFavorite: true)]
-        let (loaded, favorites, library) = MenubarController.partitionForMenu(models)
-        XCTAssertEqual(loaded.map(\.id), ["a"])
-        XCTAssertTrue(favorites.isEmpty)
-        XCTAssertTrue(library.isEmpty)
+        XCTAssertEqual(library.map(\.id), ["a", "c"])
     }
 
     // MARK: - modelMenuTitle
@@ -194,7 +185,6 @@ final class MenubarControllerModelsTests: XCTestCase {
         displayName: String? = nil,
         loaded: Bool = false,
         isLoading: Bool = false,
-        isFavorite: Bool = false,
         virtual: Bool = false,
         estimatedSizeFormatted: String? = nil,
         actualSizeFormatted: String? = nil
@@ -209,9 +199,7 @@ final class MenubarControllerModelsTests: XCTestCase {
             estimatedSizeFormatted: estimatedSizeFormatted,
             actualSize: nil,
             actualSizeFormatted: actualSizeFormatted,
-            pinned: nil,
             isDefault: nil,
-            isFavorite: isFavorite,
             engineType: nil,
             modelType: nil,
             configModelType: nil,
@@ -226,8 +214,7 @@ final class MenubarControllerModelsTests: XCTestCase {
             qwen4PleSsdOffloadForced: nil,
             qwen4PleResidentBytes: nil,
             qwen4PleMmapBytes: nil,
-            virtual: virtual,
-            settings: nil
+            virtual: virtual
         )
     }
 }

@@ -39,64 +39,50 @@ final class DTOFixtureTests: XCTestCase {
         return try Data(contentsOf: url)
     }
 
-    func testUsageHistoryDecodesCanonicalModelAndUnknownSpeed() throws {
+    func testUsageDecodesPerModelTotalsAndUnknownSpeed() throws {
+        // The shape the server sends. `enabled`, `available`,
+        // `dropped_requests` and the always-empty `heatmap` are not decoded.
         let json = """
-        {"available": true, "dropped_requests": 0,
-         "totals": {"requests": 2, "total_tokens": 120, "prompt_tokens": 100,
-                    "completion_tokens": 20, "cached_tokens": 60,
-                    "generation_tps": 10.0, "cache_efficiency": 0.6},
-         "models": [{"model_id": "canonical-model", "requests": 2,
+        {"enabled": true, "available": true, "dropped_requests": 0,
+         "totals": {"model_id": null, "requests": 3, "total_tokens": 180,
+                    "prompt_tokens": 150, "completion_tokens": 30,
+                    "cached_tokens": 60, "generation_tps": 10.0,
+                    "cache_efficiency": 0.4},
+         "models": [{"model_id": "model-a", "requests": 2,
                      "total_tokens": 120, "prompt_tokens": 100,
                      "completion_tokens": 20, "cached_tokens": 60,
-                     "generation_tps": null, "cache_efficiency": 0.6}],
-         "heatmap": [{"date": "2026-09-08", "tokens": [0, 120]}]}
+                     "generation_tps": null, "cache_efficiency": 0.6},
+                    {"model_id": "model-b", "requests": 1,
+                     "total_tokens": 60, "prompt_tokens": 50,
+                     "completion_tokens": 10, "cached_tokens": 0,
+                     "generation_tps": 12.5, "cache_efficiency": 0.0}],
+         "heatmap": []}
         """
         let usage = try Self.makeDecoder().decode(UsageHistoryDTO.self, from: Data(json.utf8))
-        XCTAssertEqual(usage.totals.totalTokens, 120)
-        XCTAssertEqual(usage.models.first?.modelId, "canonical-model")
+        XCTAssertEqual(usage.totals.totalTokens, 180)
+        XCTAssertNil(usage.totals.modelId)
+        XCTAssertEqual(usage.models.map(\.modelId), ["model-a", "model-b"])
         XCTAssertNil(usage.models.first?.generationTps)
-        XCTAssertEqual(usage.heatmap.first?.tokens.reduce(0, +), 120)
-        XCTAssertNil(usage.enabled)
+
+        // The server's `totals` always covers every model, so the tiles for
+        // one model come from that model's row.
+        XCTAssertEqual(UsageHistoryView.totals(in: usage, for: "").requests, 3)
+        XCTAssertEqual(UsageHistoryView.totals(in: usage, for: "model-b").requests, 1)
+        XCTAssertEqual(UsageHistoryView.totals(in: usage, for: "model-b").totalTokens, 60)
+        XCTAssertEqual(UsageHistoryView.rows(in: usage, for: "").count, 2)
+        XCTAssertEqual(UsageHistoryView.rows(in: usage, for: "model-a").map(\.modelId), ["model-a"])
     }
 
-    func testUsageHistoryDecodesDisabledState() throws {
+    func testUsageDecodesWithoutTheKeysTheAppIgnores() throws {
         let json = """
-        {"enabled": false, "available": true, "dropped_requests": 0,
-         "totals": {"requests": 0, "total_tokens": 0, "prompt_tokens": 0,
+        {"totals": {"requests": 0, "total_tokens": 0, "prompt_tokens": 0,
                     "completion_tokens": 0, "cached_tokens": 0,
                     "generation_tps": null, "cache_efficiency": 0.0},
-         "models": [], "heatmap": []}
+         "models": []}
         """
         let usage = try Self.makeDecoder().decode(UsageHistoryDTO.self, from: Data(json.utf8))
-        XCTAssertEqual(usage.enabled, false)
         XCTAssertTrue(usage.models.isEmpty)
         XCTAssertEqual(usage.totals.requests, 0)
-    }
-
-    // MARK: - oQ quantization
-
-    func testOQStartRequestEncodesEnhancedOptions() throws {
-        let request = OQStartRequest(
-            modelPath: "/Users/test/models/model",
-            oqLevel: 4,
-            groupSize: 64,
-            sensitivityModelPath: "",
-            textOnly: false,
-            dtype: "bfloat16",
-            preserveMtp: false,
-            enhanced: true,
-            imatrixCachePath: "/Users/test/cache/imatrix.npz",
-            imatrixReuseCache: true,
-            imatrixStrict: true
-        )
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        let body = try JSONSerialization.jsonObject(with: encoder.encode(request)) as? [String: Any]
-
-        XCTAssertEqual(body?["enhanced"] as? Bool, true)
-        XCTAssertEqual(body?["imatrix_cache_path"] as? String, "/Users/test/cache/imatrix.npz")
-        XCTAssertEqual(body?["imatrix_reuse_cache"] as? Bool, true)
-        XCTAssertEqual(body?["imatrix_strict"] as? Bool, true)
     }
 
     // MARK: - Stats
@@ -105,17 +91,25 @@ final class DTOFixtureTests: XCTestCase {
         let data = try fixture("stats-session")
         let stats = try Self.makeDecoder().decode(StatsDTO.self, from: data)
 
-        // The four-field tuple we surface across the menubar + Status screen.
-        XCTAssertNotNil(stats.host)
-        XCTAssertNotNil(stats.port)
-        XCTAssertNotNil(stats.cliPrefix,
-                        "Stats must carry cli_prefix so Integrations can render `br launch …` commands.")
-        XCTAssertNotNil(stats.apiKey,
-                        "Stats must surface api_key (empty string allowed) so the Welcome-skip path can recover it.")
-
         // active_models is the structure Status renders; nested fields can
         // be nil but the wrapper must always decode.
         XCTAssertNotNil(stats.activeModels)
+        // This capture predates the memory block and per-model in_flight;
+        // both are optional and must decode as absent.
+        XCTAssertNil(stats.memory)
+    }
+
+    func testStatsDecodesMemoryAndInFlight() throws {
+        // What the server sends for the Model Memory row and the Active Now
+        // badges.
+        let stats = try Self.makeDecoder().decode(StatsDTO.self, from: try fixture("br-stats"))
+
+        let memory = try XCTUnwrap(stats.memory)
+        XCTAssertGreaterThan(memory.budgetBytes, 0)
+        XCTAssertGreaterThanOrEqual(memory.residentBytes, 0)
+        let model = try XCTUnwrap(stats.activeModels.models.first)
+        XCTAssertEqual(model.inFlight, 0)
+        XCTAssertEqual(model.estimatedSizeFormatted, "371.4 MB")
     }
 
     // MARK: - Server info
@@ -135,14 +129,10 @@ final class DTOFixtureTests: XCTestCase {
         let data = try fixture("global-settings")
         let settings = try Self.makeDecoder().decode(GlobalSettingsDTO.self, from: data)
 
-        // Sub-structures Server / Status / Integrations screens depend on.
-        XCTAssertNotNil(settings.server,        "server block missing")
-        XCTAssertNotNil(settings.model,         "model block missing")
-        XCTAssertNotNil(settings.auth,          "auth block missing")
-        XCTAssertNotNil(settings.claudeCode,    "claude_code block missing")
-        XCTAssertNotNil(settings.integrations,  "integrations block missing")
-        XCTAssertEqual(settings.scheduler?.embeddingBatchSize, 32)
-        XCTAssertEqual(settings.huggingface?.hfCacheEnabled, true)
+        // What the Server and Downloads screens read.
+        XCTAssertFalse(settings.server.logLevel.isEmpty, "server.log_level missing")
+        XCTAssertNotNil(settings.huggingface,   "huggingface block missing")
+        XCTAssertNotNil(settings.modelscope,    "modelscope block missing")
     }
 
     // MARK: - Models list
@@ -169,16 +159,5 @@ final class DTOFixtureTests: XCTestCase {
         let resp = try Self.makeDecoder().decode(ProfileListResponse.self, from: data)
         XCTAssertNotNil(resp.profiles,
                         "Profiles array must be present even when empty.")
-    }
-
-    // MARK: - Profile templates
-
-    func testProfileTemplatesFixtureDecodes() throws {
-        let data = try fixture("profile-templates")
-        let resp = try Self.makeDecoder().decode(TemplateListResponse.self, from: data)
-        // Templates array is empty in the captured fixture (no templates
-        // configured on the dev server). Just exercise the decoder so a
-        // server-side rename of `templates` → `items` would fail loudly.
-        XCTAssertNotNil(resp.templates)
     }
 }

@@ -9,10 +9,10 @@
 import SwiftUI
 
 enum AppSection: String, Hashable, CaseIterable, Identifiable, Sendable {
-    case server, status, appearance, network, performance, logs
-    case models, downloads, integrations, quantization
-    case throughputBench, accuracyBench, contextBench
-    case security, about
+    case server, status, appearance, logs
+    case models, downloads, integrations
+    case throughputBench, contextBench
+    case safety, about
 
     var id: String { rawValue }
 
@@ -22,14 +22,6 @@ enum AppSection: String, Hashable, CaseIterable, Identifiable, Sendable {
             return String(localized: "sidebar.server",
                           defaultValue: "Server",
                           comment: "Sidebar row label / navigation title for the Server section")
-        case .network:
-            return String(localized: "sidebar.network",
-                          defaultValue: "Network",
-                          comment: "Sidebar row label / navigation title for the Network section")
-        case .performance:
-            return String(localized: "sidebar.performance",
-                          defaultValue: "Performance",
-                          comment: "Sidebar row label / navigation title for the Performance section")
         case .status:
             return String(localized: "sidebar.status",
                           defaultValue: "Status",
@@ -54,26 +46,18 @@ enum AppSection: String, Hashable, CaseIterable, Identifiable, Sendable {
             return String(localized: "sidebar.integrations",
                           defaultValue: "Integrations",
                           comment: "Sidebar row label / navigation title for the Integrations section")
-        case .quantization:
-            return String(localized: "sidebar.quantization",
-                          defaultValue: "Quantization",
-                          comment: "Sidebar row label / navigation title for the Quantization section")
         case .throughputBench:
             return String(localized: "sidebar.throughputBench",
                           defaultValue: "Throughput",
                           comment: "Sidebar row label / navigation title for the Throughput benchmark section")
-        case .accuracyBench:
-            return String(localized: "sidebar.accuracyBench",
-                          defaultValue: "Accuracy",
-                          comment: "Sidebar row label / navigation title for the Accuracy benchmark section")
         case .contextBench:
             return String(localized: "sidebar.contextBench",
                           defaultValue: "Context",
                           comment: "Sidebar row label / navigation title for the Context benchmark section")
-        case .security:
-            return String(localized: "sidebar.security",
-                          defaultValue: "Security",
-                          comment: "Sidebar row label / navigation title for the Security section")
+        case .safety:
+            return String(localized: "sidebar.safety",
+                          defaultValue: "Safety",
+                          comment: "Sidebar row label / navigation title for the Safety section")
         case .about:
             return String(localized: "sidebar.about",
                           defaultValue: "About BigRabbit",
@@ -84,19 +68,15 @@ enum AppSection: String, Hashable, CaseIterable, Identifiable, Sendable {
     var symbol: String {
         switch self {
         case .server:          return "server.rack"
-        case .network:         return "network"
-        case .performance:     return "bolt.fill"
         case .status:          return "gauge.with.dots.needle.50percent"
         case .appearance:      return "paintbrush"
         case .logs:            return "scroll"
         case .models:          return "cube.transparent"
         case .downloads:       return "icloud.and.arrow.down"
         case .integrations:    return "powerplug"
-        case .quantization:    return "sparkles"
         case .throughputBench: return "speedometer"
-        case .accuracyBench:   return "target"
         case .contextBench:    return "ruler"
-        case .security:        return "lock"
+        case .safety:          return "checkmark.shield"
         case .about:           return "info.circle"
         }
     }

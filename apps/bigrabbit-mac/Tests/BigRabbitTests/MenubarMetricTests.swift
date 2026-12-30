@@ -16,55 +16,7 @@ final class MenubarMetricTests: XCTestCase {
         )
     }
 
-    // MARK: - Live rate aggregation
-
-    func testLiveRatesSumAcrossModelsAndRequests() throws {
-        let stats = try decodeStats(
-            """
-            {
-              "active_models": {
-                "models": [
-                  {
-                    "id": "model-a",
-                    "prefilling": [
-                      {"processed": 10, "total": 100, "speed": 300.0},
-                      {"processed": 20, "total": 100, "speed": 200.5}
-                    ],
-                    "generating": [
-                      {"generated_tokens": 5, "tokens_per_second": 40.0}
-                    ]
-                  },
-                  {
-                    "id": "model-b",
-                    "generating": [
-                      {"generated_tokens": 9, "tokens_per_second": 2.5}
-                    ]
-                  }
-                ]
-              }
-            }
-            """
-        )
-
-        let rates = try XCTUnwrap(MenubarMetricsStore.liveRates(from: stats))
-        XCTAssertEqual(rates.promptTps, 500.5)
-        XCTAssertEqual(rates.generationTps, 42.5)
-    }
-
-    func testLiveRatesAreZeroWhenDecodedButIdle() throws {
-        let stats = try decodeStats(#"{"active_models": {"models": []}}"#)
-
-        let rates = try XCTUnwrap(MenubarMetricsStore.liveRates(from: stats))
-        XCTAssertEqual(rates.promptTps, 0)
-        XCTAssertEqual(rates.generationTps, 0)
-    }
-
-    func testLiveRatesAreNilWithoutAnActivityPayload() throws {
-        XCTAssertNil(MenubarMetricsStore.liveRates(from: nil))
-
-        let statsWithoutActivity = try decodeStats(#"{"total_prompt_tokens": 3}"#)
-        XCTAssertNil(MenubarMetricsStore.liveRates(from: statsWithoutActivity))
-    }
+    // MARK: - Rate aggregation
 
     func testAverageRatesPassThroughSnapshotFields() throws {
         XCTAssertNil(MenubarMetricsStore.averageRates(from: nil))
@@ -93,58 +45,31 @@ final class MenubarMetricTests: XCTestCase {
     func testApplyTickRecordsRatesAndRollsHistory() {
         let store = MenubarMetricsStore()
         store.applyTick(
-            live: MetricRates(promptTps: 100, generationTps: 10),
             average: MetricRates(promptTps: 200, generationTps: 20),
-            alltime: nil,
             serverRunning: true
         )
+        // Unknown readings still roll a 0 so the graph timeline stays contiguous.
+        store.applyTick(average: nil, serverRunning: true)
 
         XCTAssertTrue(store.serverIsRunning)
-        XCTAssertEqual(store.rates[.live]?.promptTps, 100)
-        XCTAssertEqual(store.rates[.average]?.generationTps, 20)
-        XCTAssertNil(store.rates[.alltime])
-        // Unknown readings still roll a 0 so the graph timeline stays contiguous.
-        XCTAssertEqual(store.history[.alltime]?.promptTps, [0])
-        XCTAssertEqual(store.history[.live]?.promptTps, [100])
-        XCTAssertEqual(store.history[.live]?.generationTps, [10])
+        XCTAssertNil(store.rates[.average])
+        XCTAssertEqual(store.history[.average]?.promptTps, [200, 0])
+        XCTAssertEqual(store.history[.average]?.generationTps, [20, 0])
     }
 
     func testMarkServerStoppedBlanksRatesButFreezesHistory() {
         let store = MenubarMetricsStore()
         store.applyTick(
-            live: MetricRates(promptTps: 100, generationTps: 10),
             average: MetricRates(promptTps: 200, generationTps: 20),
-            alltime: MetricRates(promptTps: 300, generationTps: 30),
             serverRunning: true
         )
+        XCTAssertEqual(store.rates[.average]?.generationTps, 20)
 
         store.markServerStopped()
 
         XCTAssertFalse(store.serverIsRunning)
-        XCTAssertNil(store.rates[.live])
         XCTAssertNil(store.rates[.average])
-        XCTAssertNil(store.rates[.alltime])
-        XCTAssertEqual(store.history[.live]?.promptTps, [100])
-        XCTAssertEqual(store.history[.alltime]?.generationTps, [30])
-    }
-
-    // MARK: - Model library scope pref
-
-    func testModelLibraryScopeParsesAndFallsBackToAll() {
-        let defaults = UserDefaults.standard
-        defer { defaults.removeObject(forKey: MenubarMetricPrefs.modelLibraryScopeKey) }
-
-        defaults.removeObject(forKey: MenubarMetricPrefs.modelLibraryScopeKey)
-        XCTAssertEqual(MenubarMetricPrefs.modelLibraryScope, .all, "absent → all (legacy behavior)")
-
-        defaults.set("favorites", forKey: MenubarMetricPrefs.modelLibraryScopeKey)
-        XCTAssertEqual(MenubarMetricPrefs.modelLibraryScope, .favoritesOnly)
-
-        defaults.set("all", forKey: MenubarMetricPrefs.modelLibraryScopeKey)
-        XCTAssertEqual(MenubarMetricPrefs.modelLibraryScope, .all)
-
-        defaults.set("garbage", forKey: MenubarMetricPrefs.modelLibraryScopeKey)
-        XCTAssertEqual(MenubarMetricPrefs.modelLibraryScope, .all, "unknown raw values fall back to all")
+        XCTAssertEqual(store.history[.average]?.promptTps, [200])
     }
 
     // MARK: - Glyph formatting
@@ -161,33 +86,33 @@ final class MenubarMetricTests: XCTestCase {
 
     func testSignatureIsStableForIdenticalReadingsAndTracksEveryInput() {
         let base = MenubarMetricGlyph.signature(
-            tag: "LIV", promptValue: "500t/s", generationValue: "24t/s",
+            tag: "AVG", promptValue: "500t/s", generationValue: "24t/s",
             darkMenubar: false
         )
 
         XCTAssertEqual(
             base,
             MenubarMetricGlyph.signature(
-                tag: "LIV", promptValue: "500t/s", generationValue: "24t/s",
+                tag: "AVG", promptValue: "500t/s", generationValue: "24t/s",
                 darkMenubar: false
             ),
             "identical readings must not trigger a re-raster"
         )
 
         XCTAssertNotEqual(base, MenubarMetricGlyph.signature(
+            tag: "CPU", promptValue: "500t/s", generationValue: "24t/s",
+            darkMenubar: false
+        ))
+        XCTAssertNotEqual(base, MenubarMetricGlyph.signature(
+            tag: "AVG", promptValue: "501t/s", generationValue: "24t/s",
+            darkMenubar: false
+        ))
+        XCTAssertNotEqual(base, MenubarMetricGlyph.signature(
+            tag: "AVG", promptValue: "500t/s", generationValue: "25t/s",
+            darkMenubar: false
+        ))
+        XCTAssertNotEqual(base, MenubarMetricGlyph.signature(
             tag: "AVG", promptValue: "500t/s", generationValue: "24t/s",
-            darkMenubar: false
-        ))
-        XCTAssertNotEqual(base, MenubarMetricGlyph.signature(
-            tag: "LIV", promptValue: "501t/s", generationValue: "24t/s",
-            darkMenubar: false
-        ))
-        XCTAssertNotEqual(base, MenubarMetricGlyph.signature(
-            tag: "LIV", promptValue: "500t/s", generationValue: "25t/s",
-            darkMenubar: false
-        ))
-        XCTAssertNotEqual(base, MenubarMetricGlyph.signature(
-            tag: "LIV", promptValue: "500t/s", generationValue: "24t/s",
             darkMenubar: true
         ))
     }

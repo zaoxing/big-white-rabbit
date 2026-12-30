@@ -14,12 +14,11 @@ final class WelcomeViewModelTests: XCTestCase {
 
     private func makeVM(basePath: String = "/Users/Fido/.bigrabbit",
                         modelDir: String  = "/Users/Fido/.bigrabbit/models",
-                        port: Int = 1919,
-                        apiKey: String? = nil) -> WelcomeViewModel {
+                        port: Int = 1919) -> WelcomeViewModel {
         let cfg = AppConfig(
             bindAddress: "127.0.0.1",
             port: port,
-            apiKey: apiKey,
+            apiKey: nil,
             basePath: basePath,
             modelDir: modelDir,
             hfEndpoint: ""
@@ -37,8 +36,8 @@ final class WelcomeViewModelTests: XCTestCase {
 
     func testBeginSetupAdvancesToSetupAndClearsError() {
         let vm = makeVM()
-        vm.apiKey = "abc"
-        XCTAssertFalse(vm.validateApiKey())
+        vm.portText = "not a port"
+        XCTAssertFalse(vm.validateSetup())
         XCTAssertNotNil(vm.lastError)
         vm.beginSetup()
         XCTAssertEqual(vm.step, .setup)
@@ -54,7 +53,6 @@ final class WelcomeViewModelTests: XCTestCase {
 
     func testValidateSetupHappyPath() {
         let vm = makeVM()
-        vm.apiKey = "secret-key"
         XCTAssertTrue(vm.validateSetup())
         XCTAssertNil(vm.lastError)
     }
@@ -62,14 +60,12 @@ final class WelcomeViewModelTests: XCTestCase {
     func testValidateSetupFailsOnEmptyBase() {
         let vm = makeVM()
         vm.basePath = "   "
-        vm.apiKey = "secret-key"
         XCTAssertFalse(vm.validateSetup())
         XCTAssertEqual(vm.lastError, "Base directory is required.")
     }
 
     func testValidateSetupFailsOnInvalidPort() {
         let vm = makeVM()
-        vm.apiKey = "secret-key"
         vm.portText = "0"
         XCTAssertFalse(vm.validateSetup())
         XCTAssertEqual(vm.lastError, "Port must be a number between 1 and 65535.")
@@ -77,31 +73,8 @@ final class WelcomeViewModelTests: XCTestCase {
 
     func testValidateSetupFailsOnPortNonNumeric() {
         let vm = makeVM()
-        vm.apiKey = "secret-key"
         vm.portText = "abc"
         XCTAssertFalse(vm.validateSetup())
         XCTAssertEqual(vm.lastError, "Port must be a number between 1 and 65535.")
-    }
-
-    func testValidateSetupFailsOnShortApiKey() {
-        let vm = makeVM()
-        vm.apiKey = "abc"
-        XCTAssertFalse(vm.validateSetup())
-        XCTAssertEqual(vm.lastError, "API key must be at least 4 characters.")
-    }
-
-    func testValidateSetupFailsOnApiKeyWhitespace() {
-        let vm = makeVM()
-        // 4+ chars but a space inside — server-side validator rejects.
-        vm.apiKey = "ab cd"
-        XCTAssertFalse(vm.validateSetup())
-        XCTAssertEqual(vm.lastError, "API key must not contain whitespace.")
-    }
-
-    func testValidateSetupFailsOnApiKeyNonPrintable() {
-        let vm = makeVM()
-        vm.apiKey = "abcd\u{007F}"   // DEL char, outside printable ASCII
-        XCTAssertFalse(vm.validateSetup())
-        XCTAssertEqual(vm.lastError, "API key must contain only printable ASCII.")
     }
 }

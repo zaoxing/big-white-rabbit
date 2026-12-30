@@ -1,6 +1,10 @@
-// PR 7 — Logs screen. Tails `/admin/api/logs` and renders the result in a
-// monospaced ScrollView with a Lines popup, file selector, refresh button
-// and copy-all. The view auto-refreshes every 5 s while visible.
+// Logs screen. Tails `/admin/api/logs` and renders the result in a
+// monospaced text view with a Lines popup, refresh button and copy-all. The
+// view auto-refreshes every 5 s while visible.
+//
+// The server has one log stream, an in-process buffer of its latest 2,000
+// lines, so that is the most the Lines popup offers and there is no file
+// to choose.
 
 import SwiftUI
 import AppKit
@@ -24,24 +28,9 @@ struct LogsScreen: View {
                               .disabled(vm.lines == 0 || vm.logText.isEmpty)
             }
 
-            if vm.availableFiles.count > 1 {
-                ListGroup {
-                    Row(label: String(localized: "logs.row.file.label",
-                                      defaultValue: "Log file",
-                                      comment: "Row label for the log file selector popup on the Logs screen"),
-                        isLast: true) {
-                        Popup(
-                            selection: $vm.selectedFile,
-                            width: .controlMedium,
-                            options: vm.fileOptions
-                        )
-                    }
-                }
-            }
-
             LogPane(text: vm.logText, isEmpty: vm.logText.isEmpty, isLoading: vm.isLoading)
                 .padding(.horizontal, 14)
-                .padding(.top, vm.availableFiles.count > 1 ? 0 : 6)
+                .padding(.top, 6)
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -58,7 +47,6 @@ struct LogsScreen: View {
             await vm.start(client: services.client)
         }
         .onChange(of: vm.lines) { _, _ in vm.bumpRefreshKey() }
-        .onChange(of: vm.selectedFile) { _, _ in vm.bumpRefreshKey() }
         .onDisappear { vm.stop() }
     }
 
@@ -77,14 +65,10 @@ struct LogsScreen: View {
              String(localized: "logs.lines.1000",
                     defaultValue: "Last 1,000",
                     comment: "Popup option to show the most recent 1,000 log lines")),
-            (5000,
-             String(localized: "logs.lines.5000",
-                    defaultValue: "Last 5,000",
-                    comment: "Popup option to show the most recent 5,000 log lines")),
-            (20000,
-             String(localized: "logs.lines.20000",
-                    defaultValue: "Last 20,000",
-                    comment: "Popup option to show the most recent 20,000 log lines")),
+            (2000,
+             String(localized: "logs.lines.2000",
+                    defaultValue: "Last 2,000",
+                    comment: "Popup option to show the most recent 2,000 log lines, the most the server keeps")),
         ]
 
         Popup(

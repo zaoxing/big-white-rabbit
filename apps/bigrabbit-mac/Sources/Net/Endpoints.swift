@@ -17,32 +17,17 @@ enum AdminAPI {
     static let usage           = "\(prefix)/usage"
     static let stats           = "\(prefix)/stats"
     static let statsClear      = "\(prefix)/stats/clear"
-    static let statsClearAlltime = "\(prefix)/stats/clear-alltime"
-    static let ssdCacheClear   = "\(prefix)/ssd-cache/clear"
-    static let hotCacheClear   = "\(prefix)/hot-cache/clear"
     static let logs            = "\(prefix)/logs"
 
     static let models          = "\(prefix)/models"
     static func loadModel(_ id: String) -> String   { "\(models)/\(id)/load" }
     static func unloadModel(_ id: String) -> String { "\(models)/\(id)/unload" }
-    static func modelSettings(_ id: String) -> String { "\(models)/\(id)/settings" }
     static let reloadModels    = "\(prefix)/reload"
 
     static func modelProfiles(_ id: String) -> String { "\(models)/\(id)/profiles" }
     static func modelProfile(_ id: String, _ name: String) -> String {
         "\(models)/\(id)/profiles/\(name)"
     }
-    static func applyModelProfile(_ id: String, _ name: String) -> String {
-        "\(models)/\(id)/profiles/\(name)/apply"
-    }
-    static let profileTemplates = "\(prefix)/profile-templates"
-    static func profileTemplate(_ name: String) -> String {
-        "\(profileTemplates)/\(name)"
-    }
-    /// Proxy that fetches the remote preset bundle from a remote service and returns
-    /// the parsed JSON. Mirrors HTML's `refreshPresets()` flow — clients
-    /// cache the result locally and use it as the read-only preset source.
-    static let presetsRefresh  = "\(prefix)/presets/refresh"
 
     static let hfTasks         = "\(prefix)/hf/tasks"
     static let hfDownload      = "\(prefix)/hf/download"
@@ -66,46 +51,11 @@ enum AdminAPI {
     static let msSearch        = "\(prefix)/ms/search"
     static let msModelInfo     = "\(prefix)/ms/model-info"
 
-    // PR 9
-    static let setupApiKey     = "\(prefix)/setup-api-key"
-    static let subKeys         = "\(prefix)/sub-keys"
-
-    // PR 12 — oQ Quantization
-    static let oqModels        = "\(prefix)/oq/models"
-    static let oqEstimate      = "\(prefix)/oq/estimate"
-    static let oqStart         = "\(prefix)/oq/start"
-    static let oqTasks         = "\(prefix)/oq/tasks"
-    static func oqCancel(_ taskId: String) -> String { "\(prefix)/oq/cancel/\(taskId)" }
-    static func oqTask(_ taskId: String) -> String   { "\(prefix)/oq/task/\(taskId)" }
-
-    // PR 13 — HF Upload
-    static let uploadValidateToken = "\(prefix)/upload/validate-token"
-    static let uploadModels        = "\(prefix)/upload/oq-models"
-    static let uploadStart         = "\(prefix)/upload/start"
-    static let uploadTasks         = "\(prefix)/upload/tasks"
-    static func uploadCancel(_ taskId: String) -> String { "\(prefix)/upload/cancel/\(taskId)" }
-    static func uploadTask(_ taskId: String) -> String   { "\(prefix)/upload/task/\(taskId)" }
-
     // PR 13 — Throughput bench
     static let deviceInfo      = "\(prefix)/device-info"
     static let benchStart      = "\(prefix)/bench/start"
     static func benchResults(_ benchId: String) -> String { "\(prefix)/bench/\(benchId)/results" }
     static func benchCancel(_ benchId: String) -> String  { "\(prefix)/bench/\(benchId)/cancel" }
-    static let aneTuneStart = "\(prefix)/bench/ane-tune/start"
-    static func aneTuneResults(_ tuningId: String) -> String {
-        "\(prefix)/bench/ane-tune/\(tuningId)/results"
-    }
-    static func aneTuneCancel(_ tuningId: String) -> String {
-        "\(prefix)/bench/ane-tune/\(tuningId)/cancel"
-    }
-
-    // PR 13 — Accuracy bench
-    static let accuracyQueueAdd    = "\(prefix)/bench/accuracy/queue/add"
-    static let accuracyQueueStatus = "\(prefix)/bench/accuracy/queue/status"
-    static func accuracyQueueRemove(_ idx: Int) -> String { "\(prefix)/bench/accuracy/queue/\(idx)" }
-    static let accuracyResults     = "\(prefix)/bench/accuracy/results"
-    static let accuracyReset       = "\(prefix)/bench/accuracy/results/reset"
-    static let accuracyCancel      = "\(prefix)/bench/accuracy/cancel"
 
     // Context bench
     static let contextBenchStart   = "\(prefix)/bench/context/start"

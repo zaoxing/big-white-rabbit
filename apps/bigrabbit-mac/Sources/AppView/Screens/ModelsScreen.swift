@@ -30,8 +30,7 @@ struct ModelsScreen: View {
                 onLoad: { id in vm.load(id: id, client: services.client) },
                 onUnload: { id in vm.unload(id: id, client: services.client) },
                 onOpenSettings: { id in services.modelDetailID = id },
-                onRequestRemove: { id in vm.pendingRemoveID = id },
-                onToggleFavorite: { id, fav in vm.setFavorite(id: id, favorite: fav, client: services.client) }
+                onRequestRemove: { id in vm.pendingRemoveID = id }
             )
 
             FooterBar(error: vm.lastError)
@@ -60,8 +59,8 @@ struct ModelsScreen: View {
                           comment: "Generic cancel button"),
                    role: .cancel) { vm.pendingRemoveID = nil }
         } message: { id in
-            Text(String(localized: "models.delete.confirm_message",
-                        defaultValue: "The model files will be permanently removed from disk and unloaded if currently running.",
+            Text(String(localized: "models.delete.confirm_message.files_only",
+                        defaultValue: "The model files will be permanently removed from disk. If the model is loaded, it stays loaded until you unload it.",
                         comment: "Body text inside the delete-model confirmation dialog explaining the impact"))
         }
     }
@@ -102,11 +101,6 @@ private struct ActiveModelsSection: View {
                 ForEach(Array(models.enumerated()), id: \.element.id) { idx, m in
                     FreeRow(isLast: idx == models.count - 1) {
                         HStack(spacing: 10) {
-                            if m.pinned == true {
-                                Image(systemName: "pin.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(theme.textSecondary)
-                            }
                             Text(m.displayTitle)
                                 .font(.brText(13, weight: .medium))
                                 .foregroundStyle(theme.text)
@@ -169,7 +163,6 @@ private struct LibrarySection: View {
     let onUnload: (String) -> Void
     let onOpenSettings: (String) -> Void
     let onRequestRemove: (String) -> Void
-    let onToggleFavorite: (String, Bool) -> Void
 
     @Environment(\.brTheme) private var theme
 
@@ -207,21 +200,6 @@ private struct LibrarySection: View {
                 ForEach(Array(models.enumerated()), id: \.element.id) { idx, m in
                     FreeRow(isLast: idx == models.count - 1) {
                         HStack(spacing: 10) {
-                            Button {
-                                onToggleFavorite(m.id, !(m.isFavorite ?? false))
-                            } label: {
-                                Image(systemName: (m.isFavorite ?? false) ? "star.fill" : "star")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle((m.isFavorite ?? false) ? Color.yellow : theme.textTertiary)
-                            }
-                            .buttonStyle(.plain)
-                            .help((m.isFavorite ?? false)
-                                ? String(localized: "models.library.favorite_on.help",
-                                         defaultValue: "Favorite — click to remove",
-                                         comment: "Tooltip on the filled star that removes a model from favorites")
-                                : String(localized: "models.library.favorite_off.help",
-                                         defaultValue: "Add to favorites",
-                                         comment: "Tooltip on the outlined star that adds a model to favorites"))
                             Squircle(systemSymbol: iconName(for: m),
                                      size: 26,
                                      gradient: gradient(for: m))
@@ -327,10 +305,6 @@ private struct LibrarySection: View {
 
 func sortModelsByName(_ models: [ModelDTO]) -> [ModelDTO] {
     models.enumerated().sorted { lhs, rhs in
-        // Favorites always sort first; names decide within each group.
-        let lf = lhs.element.isFavorite ?? false
-        let rf = rhs.element.isFavorite ?? false
-        if lf != rf { return lf }
         switch lhs.element.displayTitle.localizedCaseInsensitiveCompare(
             rhs.element.displayTitle
         ) {
@@ -346,7 +320,7 @@ func sortModelsByName(_ models: [ModelDTO]) -> [ModelDTO] {
 
 extension ModelDTO {
     var displayTitle: String {
-        displayName ?? settings?.displayName ?? id
+        displayName ?? id
     }
 }
 

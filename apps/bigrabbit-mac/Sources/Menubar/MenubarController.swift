@@ -6,9 +6,9 @@
 //   • Force Restart   (UNRESPONSIVE/ERROR only)
 //   • Stop Server     (RUNNING / STARTING / STOPPING / UNRESPONSIVE)
 //   • Start Server    (STOPPED / IDLE / FAILED)
-//   • Serving Stats     (Session + All-Time submenu)
+//   • Serving Stats     (counters since the server started)
 //   • Open Web Dashboard (enabled when running — opens the web admin
-//                        dashboard in the browser via /admin/auto-login)
+//                        dashboard in the browser at /admin/dashboard)
 //   • Chat with BigRabbit    (enabled when running — opens /admin/chat in browser)
 //   • Settings…         (Cmd-, — opens the SwiftUI AppView window via the
 //                        openAppView callback; available even when stopped)
@@ -16,7 +16,7 @@
 //   • Quit BigRabbit       (Cmd-Q)
 //
 // Icon templates: MenubarOutline (stopped) / MenubarFilled (running). Stats
-// poll uses lightweight /api/status with occasional all-time admin stats;
+// poll uses the lightweight /api/status;
 // visibility watcher probes once at +3 s post-launch with a single
 // recreate-and-retry before alerting.
 
@@ -47,7 +47,7 @@ final class MenubarController: NSObject {
     private var statusItem: NSStatusItem
     private let menu = NSMenu()
 
-    /// Shared throughput model + the optional LIV/AVG/ALL status items it
+    /// Shared throughput model + the optional AVG status item it
     /// feeds. The store outlives poller re-points (port changes) so the
     /// popover graphs keep their history.
     private let metricsStore = MenubarMetricsStore()
@@ -313,7 +313,7 @@ final class MenubarController: NSObject {
 
         webAdminItem = item(String(localized: "menubar.item.web_dashboard",
                                    defaultValue: "Open Web Dashboard",
-                                   comment: "Menubar item that opens the browser-based web admin dashboard with auto-login"),
+                                   comment: "Menubar item that opens the browser-based web admin dashboard"),
                             action: #selector(openWebAdmin),
                             symbol: "globe")
         menu.addItem(webAdminItem)
@@ -425,7 +425,7 @@ final class MenubarController: NSObject {
         refreshUpdateMenuItem()
 
         // Icon swap — outline when not actively serving, filled otherwise.
-        // Live throughput lives in the dedicated LIV/AVG/ALL metric items,
+        // Live throughput lives in the dedicated AVG metric item,
         // so the main item stays a fixed square icon.
         let serving = state.isRunningLike
         statusItem.button?.image = serving ? iconFilled : iconOutline
@@ -632,75 +632,40 @@ final class MenubarController: NSObject {
             return
         }
         let session = statsPoller?.sessionStats
-        let liveActivity = statsPoller?.liveStats?.liveActivity
-        let alltime = statsPoller?.alltimeStats
-        if session == nil && alltime == nil {
-            statsSubmenu.addItem(disabled(statsPoller == nil
-                                          ? String(localized: "menubar.stats.no_api_key",
-                                                   defaultValue: "Set BR_API_KEY to enable stats",
-                                                   comment: "Disabled placeholder in the Serving Stats submenu when no API key is configured")
-                                          : String(localized: "menubar.stats.loading",
-                                                   defaultValue: "Loading stats…",
-                                                   comment: "Disabled placeholder shown while stats are loading")))
+        guard let session else {
+            statsSubmenu.addItem(disabled(String(localized: "menubar.stats.loading",
+                                                 defaultValue: "Loading stats…",
+                                                 comment: "Disabled placeholder shown while stats are loading")))
             return
         }
 
-        if let liveActivity {
-            statsSubmenu.addItem(disabled(String(
-                localized: "menubar.stats.live_activity",
-                defaultValue: "Live Activity",
-                comment: "Section header inside the Serving Stats submenu for the current active request"
-            )))
-            statsSubmenu.addItem(disabled(liveActivity.menuBarTitle))
-            statsSubmenu.addItem(disabled(liveActivity.detail))
-            statsSubmenu.addItem(.separator())
-        }
-
-        statsSubmenu.addItem(disabled(String(localized: "menubar.stats.session_section",
-                                             defaultValue: "Session",
-                                             comment: "Section header inside the Serving Stats submenu for current-session metrics")))
-        appendStat(String(localized: "menubar.stats.total_tokens",
-                          defaultValue: "Total Tokens Processed",
-                          comment: "Stats row label for total tokens processed"),
-                   compact(session?.totalPromptTokens))
-        appendStat(String(localized: "menubar.stats.cached_tokens",
-                          defaultValue: "Cached Tokens",
-                          comment: "Stats row label for cached tokens count"),
-                   compact(session?.totalCachedTokens))
-        appendStat(String(localized: "menubar.stats.cache_efficiency",
-                          defaultValue: "Cache Efficiency",
-                          comment: "Stats row label for the cache efficiency percentage"),
-                   percent(session?.cacheEfficiency))
-        appendStat(String(localized: "menubar.stats.avg_pp_speed",
-                          defaultValue: "Avg PP Speed",
-                          comment: "Stats row label for the average prompt-processing (prefill) speed"),
-                   tps(session?.avgPrefillTps))
-        appendStat(String(localized: "menubar.stats.avg_tg_speed",
-                          defaultValue: "Avg TG Speed",
-                          comment: "Stats row label for the average token-generation speed"),
-                   tps(session?.avgGenerationTps))
-
-        statsSubmenu.addItem(.separator())
-
-        statsSubmenu.addItem(disabled(String(localized: "menubar.stats.alltime_section",
-                                             defaultValue: "All-Time",
-                                             comment: "Section header inside the Serving Stats submenu for all-time metrics")))
-        appendStat(String(localized: "menubar.stats.total_tokens",
-                          defaultValue: "Total Tokens Processed",
-                          comment: "Stats row label for total tokens processed"),
-                   compact(alltime?.totalPromptTokens))
-        appendStat(String(localized: "menubar.stats.cached_tokens",
-                          defaultValue: "Cached Tokens",
-                          comment: "Stats row label for cached tokens count"),
-                   compact(alltime?.totalCachedTokens))
-        appendStat(String(localized: "menubar.stats.cache_efficiency",
-                          defaultValue: "Cache Efficiency",
-                          comment: "Stats row label for the cache efficiency percentage"),
-                   percent(alltime?.cacheEfficiency))
+        statsSubmenu.addItem(disabled(String(localized: "menubar.stats.since_start_section",
+                                             defaultValue: "Since Server Start",
+                                             comment: "Section header inside the Serving Stats submenu: counters run from when the server started")))
         appendStat(String(localized: "menubar.stats.total_requests",
                           defaultValue: "Total Requests",
                           comment: "Stats row label for total request count"),
-                   compact(alltime?.totalRequests))
+                   compact(session.totalRequests))
+        appendStat(String(localized: "menubar.stats.total_tokens",
+                          defaultValue: "Total Tokens Processed",
+                          comment: "Stats row label for total tokens processed"),
+                   compact(session.totalPromptTokens))
+        appendStat(String(localized: "menubar.stats.cached_tokens",
+                          defaultValue: "Cached Tokens",
+                          comment: "Stats row label for cached tokens count"),
+                   compact(session.totalCachedTokens))
+        appendStat(String(localized: "menubar.stats.cache_efficiency",
+                          defaultValue: "Cache Efficiency",
+                          comment: "Stats row label for the cache efficiency percentage"),
+                   MenubarController.percent(ratio: session.cacheEfficiency))
+        appendStat(String(localized: "menubar.stats.avg_pp_speed",
+                          defaultValue: "Avg PP Speed",
+                          comment: "Stats row label for the average prompt-processing (prefill) speed"),
+                   tps(session.avgPrefillTps))
+        appendStat(String(localized: "menubar.stats.avg_tg_speed",
+                          defaultValue: "Avg TG Speed",
+                          comment: "Stats row label for the average token-generation speed"),
+                   tps(session.avgGenerationTps))
     }
 
     // MARK: - Pollers
@@ -728,7 +693,7 @@ final class MenubarController: NSObject {
                 object: existing
             )
         }
-        let p = MenubarStatsPoller(baseURL: baseURL, apiKey: config.apiKey)
+        let p = MenubarStatsPoller(baseURL: baseURL)
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(statsDidUpdate(_:)),
@@ -824,14 +789,8 @@ final class MenubarController: NSObject {
         // the last good numbers on the glyphs.
         let tickOK = statsPoller?.lastTickWasSuccess ?? false
         metricsStore.applyTick(
-            live: tickOK
-                ? MenubarMetricsStore.liveRates(from: statsPoller?.liveStats)
-                : nil,
             average: tickOK
                 ? MenubarMetricsStore.averageRates(from: statsPoller?.sessionStats)
-                : nil,
-            alltime: tickOK
-                ? MenubarMetricsStore.averageRates(from: statsPoller?.alltimeStats)
                 : nil,
             serverRunning: serverIsRunning && tickOK
         )
@@ -1007,7 +966,7 @@ final class MenubarController: NSObject {
         guard serverIsRunning else { return }
         let host = MenubarController.displayHost(server: server, fallback: config.host)
         let port = MenubarController.displayPort(server: server, fallback: config.port)
-        guard let url = MenubarController.webAdminURL(host: host, port: port, apiKey: config.apiKey) else { return }
+        guard let url = MenubarController.webAdminURL(host: host, port: port) else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -1055,39 +1014,19 @@ final class MenubarController: NSObject {
             return
         }
 
-        // Loaded models first, then unloaded favorites, then the rest of the
-        // library — deduplicated top-down, empty sections omitted. The
-        // Appearance scope pref can hide the library tail; loaded models
-        // always show since they are active either way.
-        let (loaded, favorites, library) = MenubarController.partitionForMenu(models)
-        let showLibrary = MenubarMetricPrefs.modelLibraryScope == .all
-        var sections: [(header: String, group: [ModelDTO])] = [
+        // Loaded models first, then the rest of the library; an empty
+        // section is omitted.
+        let (loaded, library) = MenubarController.partitionForMenu(models)
+        let sections: [(header: String, group: [ModelDTO])] = [
             (String(localized: "menubar.models.section.loaded",
                     defaultValue: "Loaded",
                     comment: "Models submenu section header for loaded or loading models"),
              loaded),
-            (String(localized: "menubar.models.section.favorites",
-                    defaultValue: "Favorites",
-                    comment: "Models submenu section header for favorite models that are not loaded"),
-             favorites),
+            (String(localized: "menubar.models.section.library",
+                    defaultValue: "Library",
+                    comment: "Models submenu section header for the remaining model library"),
+             library),
         ]
-        if showLibrary {
-            sections.append(
-                (String(localized: "menubar.models.section.library",
-                        defaultValue: "Library",
-                        comment: "Models submenu section header for the remaining model library"),
-                 library)
-            )
-        }
-
-        guard sections.contains(where: { !$0.group.isEmpty }) else {
-            modelsSubmenu.addItem(disabled(String(
-                localized: "menubar.models.no_favorites",
-                defaultValue: "No favorite models yet",
-                comment: "Disabled placeholder in the Models submenu when the favorites-only scope hides every model"
-            )))
-            return
-        }
 
         var needsSeparator = false
         for section in sections where !section.group.isEmpty {
@@ -1290,23 +1229,19 @@ final class MenubarController: NSObject {
         models.filter { $0.virtual != true }
     }
 
-    /// Splits models into the three menu sections — loaded/loading models,
-    /// unloaded favorites, and the rest of the library — deduplicated top-down
-    /// and each alphabetical by display title.
+    /// Splits models into the two menu sections — loaded/loading models and
+    /// the rest of the library — each alphabetical by display title.
     nonisolated static func partitionForMenu(
         _ models: [ModelDTO]
-    ) -> (loaded: [ModelDTO], favorites: [ModelDTO], library: [ModelDTO]) {
+    ) -> (loaded: [ModelDTO], library: [ModelDTO]) {
         func alphabetical(_ group: [ModelDTO]) -> [ModelDTO] {
             group.sorted {
                 $0.displayTitle.localizedCaseInsensitiveCompare($1.displayTitle) == .orderedAscending
             }
         }
-        let active = models.filter { $0.loaded || $0.isLoading }
-        let rest = models.filter { !$0.loaded && !$0.isLoading }
         return (
-            loaded: alphabetical(active),
-            favorites: alphabetical(rest.filter { $0.isFavorite ?? false }),
-            library: alphabetical(rest.filter { !($0.isFavorite ?? false) })
+            loaded: alphabetical(models.filter { $0.loaded || $0.isLoading }),
+            library: alphabetical(models.filter { !$0.loaded && !$0.isLoading })
         )
     }
 
@@ -1340,11 +1275,6 @@ final class MenubarController: NSObject {
         if n >= 1_000_000     { return String(format: "%.1fM", Double(n) / 1e6) }
         if n >= 1_000         { return String(format: "%.1fK", Double(n) / 1e3) }
         return "\(n)"
-    }
-
-    private func percent(_ value: Double?) -> String {
-        guard let v = value else { return "—" }
-        return String(format: "%.1f%%", v)
     }
 
     private func tps(_ value: Double?) -> String {
@@ -1396,39 +1326,25 @@ extension MenubarController {
         server?.host ?? fallback
     }
 
-    /// Builds the browser URL for the web admin dashboard. Uses the
-    /// `/admin/auto-login` endpoint so the dashboard opens without the
-    /// manual login form: the server validates the main API key, sets the
-    /// session cookie, then redirects to `redirect`. A missing/stale key
-    /// makes the endpoint redirect to the login page instead — a graceful
-    /// fallback, so we still emit the URL.
-    ///
-    /// `URLComponents.queryItems` percent-encodes the key, so a key
-    /// containing `&`, `=`, `/`, spaces etc. is transmitted intact. The one
-    /// exception is `+`: URLComponents leaves it unescaped and servers
-    /// decode `+` as a space (form-urlencoded semantics), which would
-    /// corrupt a key containing `+`. We escape it explicitly below.
+    /// Browser URL of the web admin dashboard. The server has no login, so
+    /// the page is opened directly (`/admin/auto-login` without a redirect
+    /// lands on the chat page instead).
     ///
     /// Internal (not private) so `MenubarControllerPortTests` can exercise
     /// it without a live `NSStatusBar`.
-    static func webAdminURL(host: String, port: Int, apiKey: String?) -> URL? {
-        guard let baseURL = AppConfig.httpURL(
+    static func webAdminURL(host: String, port: Int) -> URL? {
+        AppConfig.httpURL(
             host: AppConfig.connectableHost(for: host),
-            port: port
-        ),
-              var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
-        else {
-            return nil
-        }
-        comps.path = "/admin/auto-login"
-        var items = [URLQueryItem(name: "redirect", value: "/admin/dashboard")]
-        if let key = apiKey, !key.isEmpty {
-            items.append(URLQueryItem(name: "key", value: key))
-        }
-        comps.queryItems = items
-        comps.percentEncodedQuery = comps.percentEncodedQuery?
-            .replacingOccurrences(of: "+", with: "%2B")
-        return comps.url
+            port: port,
+            path: "/admin/dashboard"
+        )
+    }
+
+    /// A 0–1 ratio from the server (e.g. `cache_efficiency`) as a
+    /// percentage with one decimal; "—" when unknown.
+    nonisolated static func percent(ratio: Double?) -> String {
+        guard let ratio, ratio.isFinite else { return "—" }
+        return String(format: "%.1f%%", ratio * 100)
     }
 
     static func shouldShowGenericFailureAlert(message: String) -> Bool {

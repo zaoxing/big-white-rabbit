@@ -54,28 +54,11 @@ extension Squircle where Content == AnyView {
 /// match `br-variants.jsx:14-26` (Variant Classic NAV).
 enum SquircleGradient {
     static let server: [Color] = [Color(rgb24: 0x5A5A5E), Color(rgb24: 0x2C2C2E)]
-    /// Network squircle — cyan → indigo. Distinct from `status` (green) and
-    /// `throughputBench` (teal duo) so the Server group icons read at a glance.
-    static let network: [Color] = [Color(rgb24: 0x5AC8FA), Color(rgb24: 0x5856D6)]
-    /// Performance squircle — yellow → orange, evoking speed/heat. Distinct
-    /// from `integrations` (orange→red) and `accuracyBench` (orange→red).
-    static let performance: [Color] = [Color(rgb24: 0xFFCC00), Color(rgb24: 0xFF9500)]
     static let status: [Color] = [Color(rgb24: 0x34C759), Color(rgb24: 0x1A8A3A)]
-    static let logs: [Color]   = [Color(rgb24: 0x8E8E93), Color(rgb24: 0x5A5A5E)]
 
     static let models: [Color]       = [Color(rgb24: 0xAF52DE), Color(rgb24: 0x5E5CE6)]
     static let downloads: [Color]    = [Color(rgb24: 0x0A84FF), Color(rgb24: 0x5E5CE6)]
     static let integrations: [Color] = [Color(rgb24: 0xFF9F0A), Color(rgb24: 0xFF453A)]
-    static let quantization: [Color] = [Color(rgb24: 0xFF2D55), Color(rgb24: 0xAF52DE)]
-
-    /// Bench group — speedometer (blue → teal) for Throughput, target
-    /// (orange → red) for Accuracy. Distinct from the Status gradient so
-    /// the two clusters don't visually collide in the sidebar.
-    static let throughputBench: [Color] = [Color(rgb24: 0x32ADE6), Color(rgb24: 0x30B0C7)]
-    static let accuracyBench: [Color]   = [Color(rgb24: 0xFF9500), Color(rgb24: 0xFF453A)]
-
-    static let security: [Color] = server          // same dark gunmetal as Server
-    static let about: [Color]    = logs            // same light gray as Logs
 
     /// The "update available" Squircle on Status → Updates section (design v2).
     static let update: [Color] = [Color(rgb24: 0x34C759), Color(rgb24: 0x30B350)]
