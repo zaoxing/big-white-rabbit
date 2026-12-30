@@ -50,7 +50,7 @@ def _claude(origin: str, model: str, ctx: int) -> tuple[list[str], dict[str, str
 
 def _codex(origin: str, model: str, ctx: int) -> tuple[list[str], dict[str, str]]:
     settings = {
-        "model_provider": "br",
+        "model_provider": "bigrabbit",
         "model_providers.bigrabbit.name": "BigRabbit for Mac",
         "model_providers.bigrabbit.base_url": f"{origin}/v1",
         "model_providers.bigrabbit.wire_api": "responses",
@@ -66,7 +66,7 @@ def _codex(origin: str, model: str, ctx: int) -> tuple[list[str], dict[str, str]
 def _opencode(origin: str, model: str, ctx: int) -> tuple[list[str], dict[str, str]]:
     config = {
         "$schema": "https://opencode.ai/config.json",
-        "provider": {"br": {
+        "provider": {"bigrabbit": {
             "npm": "@ai-sdk/openai-compatible", "name": "BigRabbit for Mac",
             "options": {"baseURL": f"{origin}/v1"},
             "models": {model: {"name": model, "limit": {"context": ctx, "output": _max_output(ctx)}}},

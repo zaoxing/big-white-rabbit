@@ -671,11 +671,13 @@ def test_search_finds_both_formats_and_model_info_says_what_a_download_takes(mon
                     "gguf": [model("a/gguf", 7), model("a/both", 9)]}[filter]
 
         def model_info(self, repo_id, files_metadata=False):
-            files = {"a/gguf": GGUF_REPO, "a/mlx": MLX_REPO, "a/none": [{"name": "README.md", "size": 1}]}
+            files = {"a/gguf": GGUF_REPO, "a/mlx": MLX_REPO, "a/none": [{"name": "README.md", "size": 1}],
+                     "a/lora": [*MLX_REPO, {"name": "adapter_config.json", "size": 3}]}
             return types.SimpleNamespace(id=repo_id, siblings=[
                 types.SimpleNamespace(rfilename=f["name"], size=f["size"]) for f in files[repo_id]])
 
     monkeypatch.setattr(HubIndex, "_api", lambda self: Api())
+    monkeypatch.setattr(HubIndex, "_readme", lambda self, repo: dl._card_body("---\nlicense: mit\n---\n# Title\nBody"))
     hub = HubIndex()
     assert [(r["repo_id"], r["format"]) for r in hub.search("a")] == [
         ("a/both", "mlx"), ("a/gguf", "gguf"), ("a/mlx", "mlx")]
@@ -683,3 +685,6 @@ def test_search_finds_both_formats_and_model_info_says_what_a_download_takes(mon
     assert (info["format"], info["size"], info["download_files"]) == ("gguf", 40, ["m-q4_k_m.gguf"])
     assert hub.model_info("a/mlx")["format"] == "mlx" and hub.model_info("a/mlx")["size"] == 125
     assert "nothing in it br can serve" in hub.model_info("a/none")["unavailable"]
+    # The card sheet in the Mac app cannot decode a reply without `model_card`.
+    assert info["model_card"] == "# Title\nBody" and info["files"][1]["size_formatted"] == "30 B"
+    assert info["is_adapter"] is False and hub.model_info("a/lora")["is_adapter"] is True

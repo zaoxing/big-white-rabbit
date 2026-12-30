@@ -274,6 +274,20 @@ def test_launch_points_the_agent_here_and_drops_cloud_keys(fake_server, monkeypa
     assert "http://127.0.0.1:1919" in text and "/v1/v1" not in text
 
 
+def test_an_agent_is_told_to_use_the_provider_it_is_given():
+    """The provider an agent is pointed at must be the one defined beside it: a rename once
+    left codex selecting `br` while defining `bigrabbit`, and nothing here noticed."""
+    from bigrabbit import agents
+
+    argv, _ = agents.AGENTS["codex"]("http://h:1", "m", 8192)
+    settings = dict(a.split("=", 1) for a in argv[argv.index("-c") + 1::2])
+    chosen = json.loads(settings["model_provider"])
+    assert f"model_providers.{chosen}.base_url" in settings
+    _, env = agents.AGENTS["opencode"]("http://h:1", "m", 8192)
+    config = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+    assert config["model"].split("/", 1)[0] in config["provider"]
+
+
 def test_launch_refuses_an_unserved_model(fake_server, capsys):
     assert fake_server.launch("claude", "http://x", model="nope") == 2
     assert "my-model" in capsys.readouterr().err

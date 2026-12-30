@@ -266,8 +266,11 @@ def build_router(
         )
 
     @router.get("/auto-login")
-    async def auto_login() -> RedirectResponse:
-        return RedirectResponse(url="/admin/", status_code=302)
+    async def auto_login(redirect: str = "") -> RedirectResponse:
+        # There is no login to perform; what the caller wants is the page. Only this
+        # UI's own pages: a redirect target is not taken from the query as given.
+        target = redirect if redirect in ("/admin/dashboard", "/admin/chat") else "/admin/"
+        return RedirectResponse(url=target, status_code=302)
 
     @router.post("/api/login")
     async def login() -> JSONResponse:
@@ -623,6 +626,9 @@ def build_router(
             {
                 "machine": caps.machine_model,
                 "chip": caps.chip,
+                # The names the Mac app's bench screens read.
+                "chip_name": caps.chip,
+                "memory_gb": round(caps.mem_bytes / 2**30),
                 "cpu_count": caps.cpu_count,
                 "physical_cpus": caps.phys_cpus,
                 "gpu_cores": caps.gpu_cores,
@@ -1146,7 +1152,8 @@ def build_router(
         return JSONResponse(ms_index.recommended(limit=limit))
 
     @router.get("/api/ms/model-info")
-    async def api_ms_model_info(repo_id: str = "") -> JSONResponse:
+    async def api_ms_model_info(repo_id: str = "", model_id: str = "") -> JSONResponse:
+        repo_id = repo_id or model_id  # the Mac app sends the latter
         info = ms_index.model_info(repo_id) if (ms_index and repo_id) else None
         if info is None:
             return JSONResponse({"detail": "unknown repo"}, status_code=404)
@@ -1484,10 +1491,17 @@ def mount(
         Root-level, not under /admin: MenubarStatsPoller polls `/api/status`
         every few seconds and decodes the same shape as /admin/api/stats.
         Without it the menubar logged a 404 on every tick and showed no
-        activity. Its Stats fields are all optional, so the counters br does
-        not keep are simply absent rather than faked.
+        activity. Its Stats fields are all optional, so what br does not
+        keep (per-request progress) is simply absent rather than faked.
         """
         body: dict[str, Any] = {"status": "ok"}
+        if stats is not None:
+            # The menubar's serving figures (requests, tokens, average speeds) are these
+            # counters; without them every one of its tiles read "—".
+            snapshot = stats.snapshot()
+            body.update({key: snapshot[key] for key in (
+                "total_requests", "total_prompt_tokens", "total_cached_tokens",
+                "cache_efficiency", "avg_prefill_tps", "avg_generation_tps")})
         if pool is None:
             entry = {
                 "id": model_name,

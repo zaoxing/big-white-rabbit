@@ -696,10 +696,43 @@ class ModelScopeIndex:
             "likes": info.get("Stars"),
             "size": total,
             "size_formatted": _human(total),
-            "files": [{"name": f["path"], "size": f["size"]} for f in files],
+            "files": _card_files([{"name": f["path"], "size": f["size"]} for f in files]),
             "gated": False,
             "tags": list(info.get("Tags") or []),
+            "model_card": self._readme(repo_id),
+            "pipeline_tag": None,
+            "params_formatted": None,
         }
+
+    def _readme(self, repo_id: str) -> str:
+        import urllib.parse
+        import urllib.request
+
+        url = f"{self.base}/models/{repo_id}/repo?Revision=master&FilePath={urllib.parse.quote('README.md')}"
+        headers = {"User-Agent": "br", **({"Authorization": f"Bearer {self.token}"} if self.token else {})}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as r:
+                return _card_body(r.read(_CARD_BYTES).decode("utf-8", "replace"))
+        except Exception as exc:  # noqa: BLE001 - a repo without a README still has a card page
+            logger.info("modelscope README for %s failed: %s", repo_id, exc)
+            return ""
+
+
+# A README is read up to this size: the card sheet shows prose, not a dataset dump.
+_CARD_BYTES = 512 * 1024
+
+
+def _card_body(text: str) -> str:
+    """A README without the YAML metadata block Hub repos start with."""
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        if end != -1:
+            return text[end + 4:].lstrip("\n")
+    return text
+
+
+def _card_files(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{**f, "size_formatted": _human(f["size"])} for f in files]
 
 
 def _safe_gguf_name(path: str) -> str:
@@ -833,6 +866,17 @@ class HubIndex:
 
         return {"trending": _listed("trendingScore"), "popular": _listed("downloads")}
 
+    def _readme(self, repo_id: str) -> str:
+        try:
+            from huggingface_hub import hf_hub_download
+
+            path = hf_hub_download(repo_id, "README.md", token=self.token, endpoint=self.endpoint)
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                return _card_body(fh.read(_CARD_BYTES))
+        except Exception as exc:  # noqa: BLE001 - a repo without a README still has a card
+            logger.info("hub README for %s failed: %s", repo_id, exc)
+            return ""
+
     def model_info(self, repo_id: str) -> dict[str, Any] | None:
         try:
             info = self._api().model_info(repo_id, files_metadata=True)
@@ -854,9 +898,15 @@ class HubIndex:
             "likes": getattr(info, "likes", None),
             "size": total,
             "size_formatted": _human(total),
-            "files": files,
+            "files": _card_files(files),
             "gated": bool(getattr(info, "gated", False)),
             "tags": list(getattr(info, "tags", None) or []),
+            # The Mac app's model card sheet: the README without its metadata header, and
+            # whether this is an adapter, which cannot be served alone.
+            "model_card": self._readme(info.id),
+            "pipeline_tag": getattr(info, "pipeline_tag", None),
+            "params_formatted": _model_row(info)["params_formatted"],
+            "is_adapter": any(f["name"] == "adapter_config.json" for f in files),
             "format": plan.kind if plan else None,
             "download_files": [f["name"] for f in plan.files] if plan else [],
             "unavailable": reason,
