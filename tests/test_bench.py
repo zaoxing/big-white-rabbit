@@ -480,3 +480,24 @@ def test_generation_rate_runs_from_the_first_token_to_the_last():
         assert 60 < r["gen_tps"] < 105
 
     _run(main())
+
+
+def test_rows_that_overlap_are_rated_while_all_of_them_generate():
+    """Prompts are read one after another, so in a batch the rows start generating at
+    different times. Each row's own span then includes waiting for the others, and
+    dividing by it read 51 tok/s where 109 came out together."""
+    from bigrabbit.server.bench import _generation_rate
+
+    # Row a generates alone from 0 s at 20 ms a token; row b joins at 1 s. From then on
+    # both produce a token every 30 ms until b ends.
+    a = [0.02 * i for i in range(50)] + [1.0 + 0.03 * i for i in range(1, 41)]
+    b = [1.0 + 0.03 * i for i in range(40)]
+    total, per_token = _generation_rate([a, b])
+    assert total == pytest.approx(2 / 0.03, rel=0.03)      # two rows, one token each per 30 ms
+    assert per_token == pytest.approx(30, rel=0.03)        # what one row waits for a token
+    # One row: its steady rate, without the pause after its first token.
+    solo = [0.0, 0.5] + [0.5 + 0.02 * i for i in range(1, 30)]
+    assert _generation_rate([solo])[0] == pytest.approx(50, rel=0.01)
+    # Nothing to rate: too few tokens, or rows that never overlap.
+    assert _generation_rate([[0.0, 0.1]]) == (None, None)
+    assert _generation_rate([[0.0, 0.1, 0.2], [5.0, 5.1, 5.2]]) == (None, None)

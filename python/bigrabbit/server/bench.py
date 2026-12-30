@@ -357,20 +357,21 @@ class BenchRunner:
         _peak_memory_reset()
         t0 = time.perf_counter()
 
-        async def one_row() -> tuple[float, int, float]:
+        async def one_row() -> tuple[float, int, float, list[float]]:
             rid = await submit_request(engine, prompt, params)
             first: float | None = None
-            n = 0
+            stamps: list[float] = []
             try:
                 async for out in engine.stream(rid):
+                    now = time.perf_counter()
                     if first is None:
-                        first = time.perf_counter()
+                        first = now
                     if counts_as_token(out):
-                        n += 1
+                        stamps.append(now)
             finally:
                 engine.release(rid)
             end = time.perf_counter()
-            return (first or end), n, end
+            return (first or end), len(stamps), end, stamps
 
         # A row that fails does not end the batch on its own: its siblings
         # are still streaming on the engine, and the caller releases the
@@ -403,16 +404,38 @@ class BenchRunner:
         # Prefill rate counts every row's prompt: a batch of 4 processed 4
         # prompts, even though they overlapped.
         result.processing_tps = (pp * batch / ttft_s) if ttft_s > 0 else None
-        # From the first token to the last: the first token's own time is in the time to
-        # first token, so it is not in the count either. Counting it read 3% high at 32
-        # tokens.
-        result.gen_tps = ((generated - batch) / decode_s) if decode_s > 0 and generated > batch else None
-        per_row = statistics.mean(counts) if counts else 0
-        result.tpot_ms = (
-            (decode_s / (per_row - 1)) * 1000 if per_row > 1 else None
-        )
+        result.gen_tps, result.tpot_ms = _generation_rate([r[3] for r in rows])
+        if result.gen_tps is None and decode_s > 0 and generated > batch:
+            # Too few tokens to find a stretch where every row generates: first token
+            # to last, the first token's own time being in the time to first token.
+            result.gen_tps = (generated - batch) / decode_s
+            per_row = statistics.mean(counts)
+            result.tpot_ms = (decode_s / (per_row - 1)) * 1000 if per_row > 1 else None
         result.total_throughput = ((pp * batch + generated) / e2e) if e2e > 0 else None
         return result
+
+
+def _generation_rate(rows: list[list[float]]) -> tuple[float | None, float | None]:
+    """(tokens a second in total, milliseconds per token for one row) over the stretch
+    where EVERY row is generating, from the arrival times of each row's tokens.
+
+    Dividing each row's tokens by its own span is wrong for rows that overlap: prompts are
+    read one after another, so a row that started early spends most of its span waiting
+    for the others' prompts. Four requests on Qwen4-35B-A3B read 51 tok/s that way while
+    109 came out together. The stretch starts at each row's SECOND token: the batched
+    path hands over the first one before work the single path finishes first, and that
+    pause belongs to the prompt, not to generation.
+    """
+    if not rows or any(len(stamps) < 3 for stamps in rows):
+        return None, None
+    start = max(stamps[1] for stamps in rows)
+    end = min(stamps[-1] for stamps in rows)
+    if end <= start:
+        return None, None
+    tokens = sum(sum(1 for t in stamps if start < t <= end) for stamps in rows)
+    if tokens < len(rows):
+        return None, None
+    return tokens / (end - start), (end - start) / (tokens / len(rows)) * 1000
 
 
 def _prompt_of_length(renderer: Any, target_tokens: int, salt: str = "") -> str:

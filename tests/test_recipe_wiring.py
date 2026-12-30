@@ -270,11 +270,14 @@ def test_serve_accepts_every_flag_the_macos_app_passes(monkeypatch, rootdir, tmp
     broken. Parse the app's argv here so the two cannot drift apart.
     """
     argv = ["--model-dir", str(tmp_path), "--host", "127.0.0.1",
-            "--port", "1919", "--preload", "first"]
+            "--port", "1919", "--mlx-batch", "--preload", "first", "--safety", "on"]
     rc, kw = _serve_kwargs(monkeypatch, argv)
     assert rc == 0, f"br serve rejected the app's argv: {argv}"
     assert kw["preload"] == "first"
     assert kw["model_dir"] == str(tmp_path)
+    assert kw["mlx_batch"] is True and kw["safety_config"] == "on"
+    # ...and what it does not pass still means what the app relies on.
+    assert kw["n_ctx_auto"] is True and kw["speculative"] is False and kw["mlx_mtp"] is False
 
 
 # -- br's own log output -----------------------------------------------------

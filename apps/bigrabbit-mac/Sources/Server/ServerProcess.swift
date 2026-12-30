@@ -549,6 +549,10 @@ final class ServerProcess: @unchecked Sendable {
             "--model-dir", modelDir,
             "--host", bindAddress,
             "--port", String(port),
+            // Requests that overlap decode together instead of taking turns: on
+            // Qwen4-35B-A3B four of them generate 109 tok/s in total against 66,
+            // and one alone runs as fast as before.
+            "--mlx-batch",
         ]
         // Only when the user picked one. Warming a model moves a 15-19 GiB
         // weight load off the first request, but choosing WHICH model is

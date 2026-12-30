@@ -424,6 +424,13 @@ final class ServerProcessArgumentsTests: XCTestCase {
                        "Spawn must invoke br's own CLI module.")
     }
 
+    func testArgvTurnsBatchingOn() throws {
+        try requireProductionBranch()
+        XCTAssertTrue(makeProcess().makeArguments().contains("--mlx-batch"),
+                      "Without it overlapping requests take turns and share one "
+                      + "request's speed.")
+    }
+
     func testArgvOmitsPreloadWhenNoModelIsSelected() throws {
         try requireProductionBranch()
         let argv = makeProcess().makeArguments()
