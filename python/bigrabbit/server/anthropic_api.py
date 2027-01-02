@@ -449,7 +449,7 @@ def register_anthropic_routes(
                 prompt, turn = safety.begin(
                     renderer_r, prompt, params, history=_tool_history(req),
                     known=known, response_id=message_id, http_request=http_request,
-                    reasoning=thinking,
+                    reasoning=thinking, engine=engine_r,
                 )
             t_submit = time.perf_counter()
             request_id = await submit_request(engine_r, prompt, params)
