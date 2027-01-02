@@ -21,19 +21,20 @@ struct AppView: View {
         let theme = scheme == .dark ? BRTheme.dark : BRTheme.light
         let section = selectedSection
 
-        // The sidebar is the only way to switch screens, so it must never
-        // collapse: pin visibility to `.all` and remove the toolbar toggle,
-        // matching System Settings.
-        NavigationSplitView(columnVisibility: .constant(.all)) {
-            SettingsSidebar(selection: bindingForSelection())
-                .toolbar(removing: .sidebarToggle)
-        } detail: {
+        // The app's own rail, not a system sidebar: it is the brand's surface, it
+        // carries the server's state, and it never collapses.
+        HStack(spacing: 0) {
+            BrandSidebar(selection: bindingForSelection())
             ContentScaffold(section: section, detailTitle: detailTitle) {
                 screen(for: section)
             }
         }
-        .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 880, idealWidth: 880, minHeight: 600, idealHeight: 600)
+        .frame(minWidth: 920, idealWidth: 960, minHeight: 620, idealHeight: 660)
+        // The page says its own name, large, so the title bar does not repeat it; and it
+        // takes the canvas's colour so the rail and the page run to the top of the window.
+        .toolbar(removing: .title)
+        .toolbarBackground(.hidden, for: .windowToolbar)
+        .tint(theme.accent)
         // The theme resolves this through the dynamic macOS window color so
         // the shell tracks System Settings instead of a fixed canvas color.
         .background(theme.windowBg)
@@ -436,59 +437,160 @@ private struct ReleaseNotesImageGroup: View {
 
 // MARK: - Sidebar
 
-private struct SettingsSidebar: View {
+/// The left rail: brand, the screens in four groups, and the server's state at the foot.
+/// Dark in both appearances, so the content beside it is what changes with the theme.
+private struct BrandSidebar: View {
     @Binding var selection: AppSection?
 
+    @Environment(\.brTheme) private var theme
+    @Environment(AppServices.self) private var services
+
+    private static let groups: [(title: String, sections: [AppSection])] = [
+        (String(localized: "sidebar.group.server", defaultValue: "Server",
+                comment: "Sidebar group heading for server-related screens"),
+         [.status, .server, .logs, .appearance]),
+        (String(localized: "sidebar.group.models", defaultValue: "Models",
+                comment: "Sidebar group heading for models/downloads/quant screens"),
+         [.models, .downloads, .integrations]),
+        (String(localized: "sidebar.group.benchmark", defaultValue: "Benchmark",
+                comment: "Sidebar group heading for accuracy + throughput bench screens"),
+         [.throughputBench, .contextBench]),
+        (String(localized: "sidebar.group.general", defaultValue: "General",
+                comment: "Sidebar group heading for the about/integrations/logs screens"),
+         [.safety, .about]),
+    ]
+
     var body: some View {
-        List(selection: $selection) {
-            Section {
-                SidebarRow(section: .status)
-                SidebarRow(section: .appearance)
-                SidebarRow(section: .server)
-                SidebarRow(section: .logs)
-            } header: {
-                Text(String(localized: "sidebar.group.server",
-                            defaultValue: "Server",
-                            comment: "Sidebar group heading for server-related screens"))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image("AppLogo")
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 38, height: 38)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: "BigRabbit")
+                        .font(.brDisplay(16, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text(String(localized: "sidebar.brand.sub", defaultValue: "for Mac",
+                                comment: "Small line under the BigRabbit name in the sidebar"))
+                        .font(.brText(10.5, weight: .medium))
+                        .foregroundStyle(Color.white(0.55))
+                }
             }
-            Section {
-                SidebarRow(section: .models)
-                SidebarRow(section: .downloads)
-                SidebarRow(section: .integrations)
-            } header: {
-                Text(String(localized: "sidebar.group.models",
-                            defaultValue: "Models",
-                            comment: "Sidebar group heading for models/downloads/quant screens"))
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(Self.groups, id: \.title) { group in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(group.title)
+                                .font(.brText(10, weight: .semibold))
+                                .kerning(0.8)
+                                .textCase(.uppercase)
+                                .foregroundStyle(Color.white(0.42))
+                                .padding(.horizontal, 10)
+                                .padding(.bottom, 3)
+                            ForEach(group.sections) { section in
+                                SidebarItem(section: section, isSelected: selection == section) {
+                                    selection = section
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
             }
-            Section {
-                SidebarRow(section: .throughputBench)
-                SidebarRow(section: .contextBench)
-            } header: {
-                Text(String(localized: "sidebar.group.benchmark",
-                            defaultValue: "Benchmark",
-                            comment: "Sidebar group heading for accuracy + throughput bench screens"))
-            }
-            Section {
-                SidebarRow(section: .safety)
-                SidebarRow(section: .about)
-            } header: {
-                Text(String(localized: "sidebar.group.general",
-                            defaultValue: "General",
-                            comment: "Sidebar group heading for the about/integrations/logs screens"))
-            }
+            .scrollIndicators(.never)
+
+            ServerBadge(state: services.serverState, port: services.config.port)
+                .padding(10)
         }
-        .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 180, ideal: 195, max: 215)
+        .frame(width: 204)
+        .frame(maxHeight: .infinity)
+        .background(
+            LinearGradient(
+                colors: [theme.sidebarBg, theme.sidebarBg.opacity(0.94), BRTheme.brandDeep.opacity(theme.isDark ? 0.35 : 0.85)],
+                startPoint: .top, endPoint: .bottom
+            )
+            .background(theme.sidebarBg)
+        )
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(theme.sidebarBorder).frame(width: 1)
+        }
     }
 }
 
-private struct SidebarRow: View {
+private struct SidebarItem: View {
     let section: AppSection
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var hovering = false
 
     var body: some View {
-        NavigationLink(value: section) {
-            Label(section.title, systemImage: section.symbol)
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: section.symbol)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .frame(width: 18)
+                    .foregroundStyle(isSelected ? Color.white : Color.white(0.62))
+                Text(section.title)
+                    .font(.brText(12.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? Color.white : Color.white(0.80))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6.5)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isSelected ? Color.white(0.16) : (hovering ? Color.white(0.07) : .clear))
+            )
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Capsule().fill(BRTheme.brandVioletDark).frame(width: 3, height: 15).offset(x: -1)
+                }
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// The server's state where it is always in view.
+private struct ServerBadge: View {
+    let state: ServerProcess.State
+    let port: Int
+
+    private var running: Bool { state.isRunningLike }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(running ? Color(rgb24: 0x4AD69A) : Color.white(0.35))
+                .frame(width: 7, height: 7)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(running
+                     ? String(localized: "sidebar.server.running", defaultValue: "Server running",
+                              comment: "Sidebar footer when the server is up")
+                     : String(localized: "sidebar.server.stopped", defaultValue: "Server stopped",
+                              comment: "Sidebar footer when the server is down"))
+                    .font(.brText(11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(verbatim: "127.0.0.1:\(port)")
+                    .font(.brMono(10))
+                    .foregroundStyle(Color.white(0.55))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white(0.08)))
     }
 }
 
@@ -509,30 +611,63 @@ private struct ContentScaffold<Content: View>: View {
     var body: some View {
         Group {
             if section.fillsContentArea {
-                content()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .frame(maxWidth: 720, alignment: .topLeading)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .padding(.bottom, 18)
-                    .background(theme.windowBg)
+                VStack(alignment: .leading, spacing: 0) {
+                    PageHeader(title: titleText, tagline: detailTitle == nil ? section.tagline : nil)
+                    content()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+                .frame(maxWidth: 760, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.bottom, 18)
             } else {
                 ScrollView {
-                    content()
-                    // Wrap title + content together in a single max-width
-                    // frame so the section title and the cards share the
-                    // same left edge (Settings.app pattern: large title
-                    // sits flush with content, not offset).
-                        .frame(maxWidth: 720, alignment: .topLeading)
-                        .frame(maxWidth: .infinity, alignment: .top)
-                        .padding(.bottom, 36)
+                    VStack(alignment: .leading, spacing: 0) {
+                        PageHeader(title: titleText, tagline: detailTitle == nil ? section.tagline : nil)
+                        content()
+                    }
+                    // Title and cards share one max-width frame, so they share a left edge.
+                    .frame(maxWidth: 760, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .padding(.bottom, 36)
                 }
                 .scrollContentBackground(.hidden)
-                .background(theme.windowBg)
             }
         }
         .navigationTitle(titleText)
         .modifier(ToolbarHeightKeeper())
-        .background(theme.windowBg)
+        .background(
+            // A wash of the brand colours behind the cards: barely there, and it is what
+            // keeps the canvas from reading as a flat system grey.
+            LinearGradient(colors: [theme.desktopWashTopLeft, .clear, theme.desktopWashBottomRight],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .background(theme.windowBg)
+        )
+    }
+}
+
+/// The screen's name, large, with one line saying what it is for.
+private struct PageHeader: View {
+    let title: String
+    let tagline: String?
+
+    @Environment(\.brTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.brDisplay(24, weight: .bold))
+                .foregroundStyle(theme.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if let tagline {
+                Text(tagline)
+                    .font(.brText(12.5))
+                    .foregroundStyle(theme.textSecondary)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+        .padding(.bottom, 4)
     }
 }
 

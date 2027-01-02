@@ -53,8 +53,8 @@ private struct HeroCard: View {
                 Text("BigRabbit")
                     .font(.brText(22, weight: .semibold))
                     .foregroundStyle(theme.text)
-                Text(String(localized: "about.hero.tagline",
-                            defaultValue: "Local AI, no more waiting on your Mac.",
+                Text(String(localized: "about.hero.tagline.v2",
+                            defaultValue: "Local models, served on your Mac.",
                             comment: "Tagline shown under the BigRabbit product name on the About screen hero card"))
                     .font(.brText(12))
                     .foregroundStyle(theme.textSecondary)

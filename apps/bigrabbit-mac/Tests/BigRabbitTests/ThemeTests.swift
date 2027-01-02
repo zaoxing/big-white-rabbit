@@ -3,97 +3,69 @@ import SwiftUI
 import XCTest
 @testable import BigRabbit
 
+/// The palette is the app's own, so nothing here compares it with a system colour.
+/// What must hold is that it can be read: every text colour against every surface it
+/// is drawn on, in both appearances.
 final class ThemeTests: XCTestCase {
 
-    func testLightWindowBackgroundUsesStandardWindowColor() {
-        let actual = resolvedRGBA(BRTheme.light.windowBg, appearance: .aqua)
-        let expected = resolvedRGBA(Color(nsColor: .windowBackgroundColor),
-                                    appearance: .aqua)
-
-        // The theme's light window colour IS the system window colour, and
-        // that colour is near-white. No assertion against
-        // .underPageBackgroundColor here: on macOS 26 and earlier it was a
-        // mid grey in light mode, and on macOS 27 it is near-white too, so
-        // its distance from the window colour is a fact about the OS, not
-        // about the theme.
-        assertClose(actual, expected)
-        XCTAssertGreaterThan(actual.red, 0.95)
-    }
-
-    func testDarkWindowBackgroundKeepsUnderPageColor() {
-        let actual = resolvedRGBA(BRTheme.dark.windowBg, appearance: .darkAqua)
-        let expected = resolvedRGBA(Color(nsColor: .underPageBackgroundColor),
-                                    appearance: .darkAqua)
-
-        assertClose(actual, expected)
-    }
-
-    func testLightGroupBackgroundIsSubtleGrayWash() {
-        let actual = resolvedRGBA(BRTheme.light.groupBg, appearance: .aqua)
-
-        XCTAssertLessThan(actual.red, 0.01)
-        XCTAssertLessThan(actual.green, 0.01)
-        XCTAssertLessThan(actual.blue, 0.01)
-        XCTAssertGreaterThan(actual.alpha, 0.025)
-        XCTAssertLessThan(actual.alpha, 0.05)
-    }
-
-    private typealias RGBA = (
-        red: CGFloat,
-        green: CGFloat,
-        blue: CGFloat,
-        alpha: CGFloat
-    )
-
-    private func resolvedRGBA(_ color: Color, appearance: NSAppearance.Name) -> RGBA {
-        let nsColor = NSColor(color)
-        var components: RGBA?
-        NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
-            let resolved = nsColor.usingColorSpace(.sRGB)!
-            components = (
-                red: resolved.redComponent,
-                green: resolved.greenComponent,
-                blue: resolved.blueComponent,
-                alpha: resolved.alphaComponent
-            )
+    func testTextIsReadableOnTheCanvasAndOnCards() {
+        for (name, theme) in [("light", BRTheme.light), ("dark", BRTheme.dark)] {
+            for (surfaceName, surface) in [("canvas", theme.windowBg), ("card", theme.groupBg)] {
+                XCTAssertGreaterThan(contrast(theme.text, on: surface), 7,
+                                     "\(name): body text on the \(surfaceName)")
+                XCTAssertGreaterThan(contrast(theme.textSecondary, on: surface), 4.5,
+                                     "\(name): secondary text on the \(surfaceName)")
+                // Tertiary is for hints and placeholders: large-text contrast is enough.
+                XCTAssertGreaterThan(contrast(theme.textTertiary, on: surface), 3,
+                                     "\(name): tertiary text on the \(surfaceName)")
+            }
         }
-        return components!
     }
 
-    private func assertClose(
-        _ actual: RGBA,
-        _ expected: RGBA,
-        accuracy: CGFloat = 0.001,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) {
-        XCTAssertEqual(
-            actual.red,
-            expected.red,
-            accuracy: accuracy,
-            file: file,
-            line: line
-        )
-        XCTAssertEqual(
-            actual.green,
-            expected.green,
-            accuracy: accuracy,
-            file: file,
-            line: line
-        )
-        XCTAssertEqual(
-            actual.blue,
-            expected.blue,
-            accuracy: accuracy,
-            file: file,
-            line: line
-        )
-        XCTAssertEqual(
-            actual.alpha,
-            expected.alpha,
-            accuracy: accuracy,
-            file: file,
-            line: line
-        )
+    func testButtonsAndStatusColoursAreReadable() {
+        for (name, theme) in [("light", BRTheme.light), ("dark", BRTheme.dark)] {
+            XCTAssertGreaterThan(contrast(theme.accentText, on: theme.accent), 4.5,
+                                 "\(name): the primary button's label")
+            XCTAssertGreaterThan(contrast(theme.text, on: theme.controlBg), 7,
+                                 "\(name): the plain button's label")
+            for (role, colour) in [("success", theme.successText), ("warning", theme.warningText),
+                                   ("accent", theme.accent), ("error", theme.redDot)] {
+                XCTAssertGreaterThan(contrast(colour, on: theme.groupBg), 3,
+                                     "\(name): \(role) colour on a card")
+            }
+        }
+    }
+
+    func testTheRailAndTheServerCardCarryWhiteText() {
+        let white = Color.white
+        for theme in [BRTheme.light, BRTheme.dark] {
+            XCTAssertGreaterThan(contrast(white, on: theme.sidebarBg), 10)
+        }
+        // The server card's text sits on the darker two thirds of its gradient.
+        XCTAssertGreaterThan(contrast(BRTheme.onBrand.text, on: BRTheme.brandViolet), 4.5)
+        XCTAssertGreaterThan(contrast(BRTheme.onBrand.accentText, on: BRTheme.onBrand.accent), 4.5)
+    }
+
+    func testCardsStandOffTheCanvas() {
+        for theme in [BRTheme.light, BRTheme.dark] {
+            XCTAssertNotEqual(luminance(theme.groupBg), luminance(theme.windowBg), accuracy: 0.004)
+        }
+    }
+
+    // MARK: - WCAG contrast
+
+    private func contrast(_ foreground: Color, on background: Color) -> Double {
+        let a = luminance(foreground), b = luminance(background)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    private func luminance(_ color: Color) -> Double {
+        let c = NSColor(color).usingColorSpace(.sRGB)!
+        func linear(_ v: CGFloat) -> Double {
+            let v = Double(v)
+            return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent)
+            + 0.0722 * linear(c.blueComponent)
     }
 }

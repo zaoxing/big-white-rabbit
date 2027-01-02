@@ -22,15 +22,19 @@ struct SectionHeader<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.brText(11, weight: .semibold))
-                    .foregroundStyle(theme.textSecondary)
-                    .textCase(.uppercase)
-                    .kerning(0.6)
+                HStack(spacing: 7) {
+                    Capsule()
+                        .fill(theme.accent)
+                        .frame(width: 3, height: 13)
+                    Text(title)
+                        .font(.brDisplay(13.5, weight: .semibold))
+                        .foregroundStyle(theme.text)
+                }
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.brText(11))
-                        .foregroundStyle(theme.textTertiary)
+                        .font(.brText(11.5))
+                        .foregroundStyle(theme.textSecondary)
+                        .padding(.leading, 10)
                 }
             }
             Spacer(minLength: 0)
@@ -38,9 +42,9 @@ struct SectionHeader<Trailing: View>: View {
         }
         // 28 = card gutter (14) + row inset (14): header text lines up with
         // the row text inside the ListGroup below, like System Settings.
-        .padding(.horizontal, 28)
-        .padding(.top, 14)
-        .padding(.bottom, 6)
+        .padding(.horizontal, 18)
+        .padding(.top, 20)
+        .padding(.bottom, 8)
     }
 }
 

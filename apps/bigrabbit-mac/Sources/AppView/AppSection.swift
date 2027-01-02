@@ -65,6 +65,45 @@ enum AppSection: String, Hashable, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// One line under the page title saying what the screen is for.
+    var tagline: String {
+        switch self {
+        case .status:
+            return String(localized: "page.status.tagline", defaultValue: "What the server is doing right now.",
+                          comment: "Line under the Status page title")
+        case .appearance:
+            return String(localized: "page.appearance.tagline", defaultValue: "The menu bar items and the Dock icon.",
+                          comment: "Line under the Appearance page title")
+        case .server:
+            return String(localized: "page.server.tagline", defaultValue: "Where it listens, what it loads and where it keeps things.",
+                          comment: "Line under the Server page title")
+        case .logs:
+            return String(localized: "page.logs.tagline", defaultValue: "The server's recent output.",
+                          comment: "Line under the Logs page title")
+        case .models:
+            return String(localized: "page.models.tagline", defaultValue: "Load, unload and tune what is on disk.",
+                          comment: "Line under the Models page title")
+        case .downloads:
+            return String(localized: "page.downloads.tagline", defaultValue: "Fetch MLX and GGUF models from Hugging Face or ModelScope.",
+                          comment: "Line under the Downloads page title")
+        case .integrations:
+            return String(localized: "page.integrations.tagline", defaultValue: "Point a coding agent at this server.",
+                          comment: "Line under the Integrations page title")
+        case .throughputBench:
+            return String(localized: "page.throughput.tagline", defaultValue: "How fast a model reads prompts and writes answers.",
+                          comment: "Line under the Throughput benchmark page title")
+        case .contextBench:
+            return String(localized: "page.context.tagline", defaultValue: "How long a prompt this Mac can hold for a model.",
+                          comment: "Line under the Context benchmark page title")
+        case .safety:
+            return String(localized: "page.safety.tagline", defaultValue: "Review requests for injected instructions and risky tool calls.",
+                          comment: "Line under the Safety page title")
+        case .about:
+            return String(localized: "page.about.tagline", defaultValue: "Version, credits and licences.",
+                          comment: "Line under the About page title")
+        }
+    }
+
     var symbol: String {
         switch self {
         case .server:          return "server.rack"

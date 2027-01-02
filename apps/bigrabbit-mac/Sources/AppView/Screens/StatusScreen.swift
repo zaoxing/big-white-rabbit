@@ -173,31 +173,37 @@ private struct StatTile: View {
     @Environment(\.brTheme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(label)
-                .font(.brText(11, weight: .medium))
+                .font(.brText(11.5, weight: .medium))
                 .foregroundStyle(theme.textSecondary)
-                .textCase(.uppercase)
-                .kerning(0.6)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             Text(value)
-                .font(.brText(22, weight: .semibold))
-                .kerning(-0.5)
+                .font(.brDisplay(25, weight: .bold))
+                .kerning(-0.4)
                 .foregroundStyle(accentColor)
-                .frame(maxWidth: .infinity)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
             if let sub {
                 Text(sub)
                     .font(.brText(11))
                     .foregroundStyle(theme.textTertiary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .center)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
         .background(theme.groupBg)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(alignment: .topLeading) {
+            // A short bar of the accent: the tile's only ornament.
+            Capsule().fill(theme.accent.opacity(0.85)).frame(width: 26, height: 3).padding(.leading, 16)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.groupBorder, lineWidth: 1)
+        )
+        .shadow(color: Color.black(theme.groupShadowOpacity), radius: 10, x: 0, y: 3)
     }
 
     private var accentColor: Color {

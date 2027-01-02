@@ -406,14 +406,15 @@ struct WelcomeView: View {
 // MARK: - Welcome redesign
 
 private enum WelcomeStyle {
-    static let bg = Color(nsColor: .windowBackgroundColor)
-    static let panel = Color(nsColor: .controlBackgroundColor)
-    static let panelBorder = Color(nsColor: .separatorColor)
-    static let text = Color(nsColor: .labelColor)
-    static let muted = Color(nsColor: .secondaryLabelColor)
-    static let faint = Color(nsColor: .tertiaryLabelColor)
-    static let fill = Color(nsColor: .quaternaryLabelColor).opacity(0.16)
-    static let accent = Color.accentColor
+    // The main window's palette (Theme.swift), so first run already looks like the app.
+    static let bg = Color.adaptive(light: BRTheme.light.windowBg, dark: BRTheme.dark.windowBg)
+    static let panel = Color.adaptive(light: BRTheme.light.groupBg, dark: BRTheme.dark.groupBg)
+    static let panelBorder = Color.adaptive(light: BRTheme.light.groupBorder, dark: BRTheme.dark.groupBorder)
+    static let text = Color.adaptive(light: BRTheme.light.text, dark: BRTheme.dark.text)
+    static let muted = Color.adaptive(light: BRTheme.light.textSecondary, dark: BRTheme.dark.textSecondary)
+    static let faint = Color.adaptive(light: BRTheme.light.textTertiary, dark: BRTheme.dark.textTertiary)
+    static let fill = Color.adaptive(light: BRTheme.light.controlBg, dark: BRTheme.dark.controlBg)
+    static let accent = Color.adaptive(light: BRTheme.light.accent, dark: BRTheme.dark.accent)
 }
 
 private struct WelcomeBackdrop: View {
@@ -436,14 +437,14 @@ private struct WelcomeIntroBody: View {
                     .foregroundStyle(WelcomeStyle.text)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(String(localized: "welcome.header.subtitle",
-                            defaultValue: "Local AI, no more waiting.",
+                Text(String(localized: "welcome.header.subtitle.v2",
+                            defaultValue: "Local models, served on your Mac.",
                             comment: "Short tagline under the Welcome wizard's main heading"))
                     .font(.brDisplay(25, weight: .semibold))
                     .foregroundStyle(WelcomeStyle.text)
                     .multilineTextAlignment(.center)
-                Text(String(localized: "welcome.header.tagline",
-                            defaultValue: "macOS-native MLX server with smart caching.\nClaude Code, OpenClaw, and Cursor respond in 5 seconds, not 90.",
+                Text(String(localized: "welcome.header.tagline.v2",
+                            defaultValue: "Runs MLX and GGUF models behind OpenAI- and Anthropic-compatible APIs,\nso coding agents can use them like any other endpoint.",
                             comment: "Sub-tagline under the Welcome wizard's main heading"))
                     .font(.brText(15))
                     .foregroundStyle(WelcomeStyle.muted)
@@ -455,8 +456,8 @@ private struct WelcomeIntroBody: View {
 
             HStack(spacing: 10) {
                 FeaturePill(icon: "lock.fill", title: "Localhost")
-                FeaturePill(icon: "memorychip", title: "MLX")
-                FeaturePill(icon: "bolt.fill", title: "Smart caching")
+                FeaturePill(icon: "memorychip", title: "MLX + GGUF")
+                FeaturePill(icon: "checkmark.shield", title: "Safety review")
             }
             .padding(.top, 8)
 

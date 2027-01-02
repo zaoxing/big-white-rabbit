@@ -6,6 +6,7 @@ import SwiftUI
 /// it started, so there is no range to pick and no per-day chart to draw.
 /// On-screen-only polling, independent of the live serving stats.
 struct UsageHistoryView: View {
+    @Environment(\.brTheme) private var theme
     @Environment(AppServices.self) private var services
     @State private var model = ""
     @State private var data: UsageHistoryDTO?
@@ -136,11 +137,12 @@ struct UsageHistoryView: View {
 
     private func tile(_ label: String, _ value: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(.brText(11)).foregroundStyle(.secondary)
-            Text(compact(value)).font(.brMono(20))
+            Text(label).font(.brText(11)).foregroundStyle(theme.textSecondary)
+            Text(compact(value)).font(.brDisplay(20, weight: .bold)).foregroundStyle(theme.text)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-        .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 10))
+        .background(theme.groupBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.groupBorder, lineWidth: 1))
         .help(value.formatted())
     }
 

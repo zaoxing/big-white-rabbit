@@ -241,24 +241,26 @@ struct ServerHeroCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 10) {
                     Text(title)
-                        .font(.brText(18, weight: .semibold))
-                        .foregroundStyle(theme.text)
+                        .font(.brDisplay(19, weight: .bold))
+                        .foregroundStyle(BRTheme.onBrand.text)
                     StatusPill(status: pillStatus)
                 }
                 Text(subtitle)
-                    .font(.brText(11.5))
-                    .foregroundStyle(theme.textSecondary)
+                    .font(.brText(12))
+                    .foregroundStyle(BRTheme.onBrand.textSecondary)
             }
             Spacer(minLength: 12)
             buttons
         }
+        // Everything on the card reads the on-brand tokens: white text, glassy buttons.
+        .environment(\.brTheme, .onBrand)
         .padding(18)
-        // Hero card surface follows the grouped Settings style. Status is
-        // carried by the pill/actions, not by a colored background wash.
         .background(heroBackground)
-        .clipShape(RoundedRectangle(cornerRadius: theme.cornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: theme.cornerRadius + 2, style: .continuous))
+        .shadow(color: BRTheme.brandDeep.opacity(theme.isDark ? 0.0 : 0.28), radius: 14, x: 0, y: 6)
         .padding(.horizontal, 14)
-        .padding(.bottom, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
     }
 
     @ViewBuilder
@@ -361,8 +363,15 @@ struct ServerHeroCard: View {
     }
 
     @ViewBuilder
+    /// The one surface in the app that carries the brand colour outright.
     private var heroBackground: some View {
-        theme.groupBg
+        LinearGradient(
+            colors: [Color(rgb24: 0x4A3A7A), BRTheme.brandViolet, Color(rgb24: 0x8A6BE8)],
+            startPoint: .topLeading, endPoint: .bottomTrailing
+        )
+        .overlay(alignment: .topTrailing) {
+            Circle().fill(Color.white(0.10)).frame(width: 180, height: 180).offset(x: 50, y: -90)
+        }
     }
 
     private var title: String {

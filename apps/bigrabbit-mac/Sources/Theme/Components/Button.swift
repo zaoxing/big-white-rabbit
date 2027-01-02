@@ -4,11 +4,9 @@
 //   Button("Save") { … }
 //     .buttonStyle(.br(.primary))
 //
-// primary / destructive / normal delegate to the native bordered styles so
-// buttons share bezel metrics, fonts, and disabled/pressed treatment with
-// the native fields and pickers they sit next to. plain stays a quiet
-// custom label (text-colored, hover-highlight only) because the native
-// borderless style would accent-tint the many icon-only row buttons.
+// primary / destructive / normal are capsules in the app's own colours; plain
+// is a quiet label (text-coloured, highlighted only while pressed) for the
+// many icon-only row buttons.
 
 import SwiftUI
 
@@ -24,17 +22,44 @@ struct BRButtonStyle: PrimitiveButtonStyle {
     @ViewBuilder
     func makeBody(configuration: Configuration) -> some View {
         let button = Button(configuration)
-            .controlSize(size == .small ? .small : .regular)
         switch kind {
         case .primary:
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(PillButtonStyle(theme: theme, size: size, fill: theme.accent,
+                                               label: theme.accentText, border: .clear))
         case .destructive:
-            button.buttonStyle(.borderedProminent).tint(theme.redDot)
+            button.buttonStyle(PillButtonStyle(theme: theme, size: size, fill: theme.redDot,
+                                               label: .white, border: .clear))
         case .normal:
-            button.buttonStyle(.bordered)
+            button.buttonStyle(PillButtonStyle(theme: theme, size: size, fill: theme.controlBg,
+                                               label: theme.text, border: theme.groupBorder))
         case .plain:
             button.buttonStyle(QuietButtonStyle(theme: theme, size: size))
         }
+    }
+}
+
+/// The app's own button: a filled capsule. Primary carries the brand violet.
+private struct PillButtonStyle: ButtonStyle {
+    let theme: BRTheme
+    let size: BRButtonStyle.Size
+    let fill: Color
+    let label: Color
+    let border: Color
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.brText(size == .small ? 11.5 : 13, weight: .semibold))
+            .lineLimit(1)
+            .padding(.horizontal, size == .small ? 11 : 15)
+            .padding(.vertical, size == .small ? 4.5 : 6.5)
+            .foregroundStyle(label)
+            .background(Capsule().fill(fill))
+            .overlay(Capsule().strokeBorder(border, lineWidth: 1))
+            .brightness(configuration.isPressed ? -0.06 : 0)
+            .opacity(isEnabled ? 1.0 : 0.42)
+            .contentShape(Capsule())
     }
 }
 
