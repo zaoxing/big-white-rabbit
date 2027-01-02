@@ -65,6 +65,8 @@ struct Row<Trailing: View>: View {
 struct RowSwitch: View {
     @Binding var isOn: Bool
 
+    @Environment(\.brTheme) private var theme
+
     init(isOn: Binding<Bool>) {
         self._isOn = isOn
     }
@@ -74,6 +76,7 @@ struct RowSwitch: View {
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.small)
+            .tint(theme.accent)
     }
 }
 

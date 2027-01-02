@@ -7270,19 +7270,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Default 8000. Server restarts on save."
+            "value" : "Default 1919. Server restarts on save."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "По умолчанию 8000. При сохранении сервер перезапускается."
+            "value" : "По умолчанию 1919. При сохранении сервер перезапускается."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "默认 8000。服务器在保存时重启。"
+            "value" : "默认 1919。服务器在保存时重启。"
           }
         }
       }
@@ -10756,19 +10756,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Default 8000. Change this only if the port is already in use."
+            "value" : "Default 1919. Change this only if the port is already in use."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "По умолчанию 8000. Меняйте только если порт уже занят."
+            "value" : "По умолчанию 1919. Меняйте только если порт уже занят."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "默认 8000。仅当端口已被占用时更改。"
+            "value" : "默认 1919。仅当端口已被占用时更改。"
           }
         }
       }

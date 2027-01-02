@@ -17,6 +17,11 @@ struct ListGroup<Content: View>: View {
         }
         .background(theme.groupBg)
         .clipShape(RoundedRectangle(cornerRadius: theme.cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: theme.cornerRadius, style: .continuous)
+                .strokeBorder(theme.groupBorder, lineWidth: 1)
+        )
+        .shadow(color: Color.black(theme.groupShadowOpacity), radius: 10, x: 0, y: 3)
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
     }
