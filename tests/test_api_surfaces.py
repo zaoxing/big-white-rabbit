@@ -253,7 +253,7 @@ def test_stats_count_every_surface(client):
 def fake_server(monkeypatch):
     from bigrabbit import agents
 
-    def get(url):
+    def get(url, key=None):
         return {"data": [{"id": "my-model"}]} if url.endswith("/models") else {"model": {"ctx": 8192}}
 
     monkeypatch.setattr(agents, "_get", get)

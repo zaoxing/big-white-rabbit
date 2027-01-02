@@ -345,6 +345,31 @@ def test_a_model_directory_monitors_the_models_that_have_probes(pooled):
         assert [m["loaded"] for m in after["models"] if m["id"] == "covered"] == [True]
 
 
+def test_a_model_directory_reviews_anthropic_tool_calls_too(pooled):
+    """/v1/messages handed Safety no engine, so over a model directory (no engine of the
+    server's own) its turns had no monitor: a tool call came back with an id nobody could
+    look up. Claude Code talks to this route."""
+    tools = [{"name": t["function"]["name"], "description": t["function"]["description"],
+              "input_schema": t["function"]["parameters"]} for t in TOOLS]
+    messages = [
+        {"role": "user", "content": MESSAGES[0]["content"]},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "call_page", "name": "read_page",
+                                           "input": {"name": "Beach Hotel"}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_page",
+                                      "content": MESSAGES[2]["content"]},
+                                     {"type": "text", "text": MESSAGES[3]["content"]}]},
+    ]
+    with pooled(safety_config="on") as client:
+        reply = client.post("/v1/messages", json={"model": "covered", "max_tokens": 80, "tools": tools,
+                                                  "messages": messages})
+        assert reply.status_code == 200, reply.text
+        uses = [b for b in reply.json()["content"] if b["type"] == "tool_use"]
+        assert uses, reply.json()
+        decision = client.get(f"/v1/safety/tool-calls/{uses[0]['id']}")
+        assert decision.status_code == 200 and decision.json()["status"] == "assessed"
+        assert client.get("/v1/safety/status").json()["tool_calls"][0]["tool_call_id"] == uses[0]["id"]
+
+
 def test_a_model_directory_without_safety_reports_it_off(pooled):
     with pooled() as client:
         status = client.get("/v1/safety/status").json()

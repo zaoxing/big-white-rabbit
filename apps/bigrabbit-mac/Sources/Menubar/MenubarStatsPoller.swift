@@ -35,6 +35,8 @@ final class MenubarStatsPoller {
     private let baseURL: URL
     private let idleInterval: TimeInterval
     private let session: URLSession
+    /// Asked on every poll: the key can change while the poller lives.
+    private let apiKey: @Sendable () -> String?
     private var task: Task<Void, Never>?
     private(set) var enabledMetrics = EnabledMetrics(average: false)
     private(set) var lastTickWasSuccess = false
@@ -46,8 +48,10 @@ final class MenubarStatsPoller {
     init(
         baseURL: URL,
         interval: TimeInterval = 2.0,
-        sessionConfiguration: URLSessionConfiguration? = nil
+        sessionConfiguration: URLSessionConfiguration? = nil,
+        apiKey: @escaping @Sendable () -> String? = { nil }
     ) {
+        self.apiKey = apiKey
         self.baseURL = baseURL
         self.idleInterval = interval
 
@@ -120,6 +124,9 @@ final class MenubarStatsPoller {
         let url = try makeURL(path: "/api/status")
         var req = URLRequest(url: url)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let key = apiKey(), !key.isEmpty {
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
         let (data, response) = try await session.data(for: req)
         try validateOK(response)
         return try JSONDecoder().decode(Stats.self, from: data)

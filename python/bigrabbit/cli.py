@@ -237,6 +237,11 @@ def _cmd_serve(argv: list[str]) -> int:
                          "(agent-loop TTFT; 2K 28s->~1s measured)")
     ap.add_argument("--mlx-prefix-cache-size", type=int, default=2,
                     help="max cached MLX prompt snapshots, LRU (default 2)")
+    ap.add_argument("--api-key", default=None, metavar="KEY",
+                    help="require this key on every request (Authorization: Bearer KEY or "
+                         "x-api-key: KEY); the health probe stays open. Prefer BR_API_KEY in "
+                         "the environment: an argument shows in `ps`. Falls back to auth.api_key "
+                         "in ~/.bigrabbit/settings.json, which the Mac app writes. Default: no key")
     ap.add_argument("--safety", choices=("on", "off"), default=None,
                     help="review tool calls and replies with the probes bundled for "
                          "the model, or with --safety-config's (default off). With "
@@ -416,6 +421,16 @@ def _cmd_serve(argv: list[str]) -> int:
         if not args.record_experts:
             args.record_experts = True
 
+    from .server.auth import resolve_api_key
+
+    try:
+        api_key = resolve_api_key(args.api_key)
+    except ValueError as exc:
+        print(f"br: {exc}", file=sys.stderr)
+        return 2
+    if api_key is None and args.host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"br: listening on {args.host} with no API key: anyone who can reach this port can use "
+              "and manage the server. Set BR_API_KEY (or --api-key) to require one.", file=sys.stderr)
     serve(
         args.model,
         host=args.host,
@@ -458,6 +473,7 @@ def _cmd_serve(argv: list[str]) -> int:
         ssd_hotlist_bytes=ssd_bytes,
         safety_config=args.safety_config,
         engine=args.engine,
+        api_key=api_key,
     )
     return 0
 

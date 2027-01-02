@@ -56,6 +56,59 @@ struct ServerScreen: View {
                 }
             }
 
+            SectionHeader(
+                String(localized: "server.section.access",
+                       defaultValue: "Access",
+                       comment: "Section heading for the API key row in Server screen"),
+                subtitle: vm.isOpenToNetwork(services: services)
+                    ? String(localized: "server.section.access.open_warning",
+                             defaultValue: "This server listens beyond this Mac and asks for no key: anyone who can reach it can use and manage it.",
+                             comment: "Warning under the Access heading when the server is reachable from the network with no API key")
+                    : nil
+            )
+            ListGroup {
+                Row(
+                    label: String(localized: "server.row.api_key",
+                                  defaultValue: "API Key",
+                                  comment: "Row label for the API key field"),
+                    sublabel: String(localized: "server.row.api_key.sub",
+                                     defaultValue: "Clients send it as Authorization: Bearer or x-api-key. Leave empty to ask for none. Saving restarts the server.",
+                                     comment: "Sublabel under the API key field"),
+                    isLast: true
+                ) {
+                    HStack(spacing: 7) {
+                        TextInput(text: $vm.apiKeyText, placeholder: String(localized: "server.api_key.placeholder",
+                                                                          defaultValue: "No key",
+                                                                          comment: "Placeholder in the empty API key field"),
+                                  isSecure: !vm.showsApiKey, mono: true, width: .controlMedium)
+                        Button { vm.showsApiKey.toggle() } label: {
+                            Image(systemName: vm.showsApiKey ? "eye.slash" : "eye")
+                        }
+                        .buttonStyle(.br(.plain, size: .small))
+                        .help(String(localized: "server.api_key.show.help", defaultValue: "Show or hide the key",
+                                     comment: "Tooltip for the API key visibility toggle"))
+                        Button { vm.generateApiKey() } label: { Image(systemName: "dice") }
+                        .buttonStyle(.br(.plain, size: .small))
+                        .help(String(localized: "server.api_key.generate.help", defaultValue: "Generate a random key",
+                                     comment: "Tooltip for the API key generate button"))
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(vm.apiKeyText, forType: .string)
+                        } label: { Image(systemName: "doc.on.doc") }
+                        .buttonStyle(.br(.plain, size: .small))
+                        .disabled(vm.apiKeyText.isEmpty)
+                        .help(String(localized: "server.api_key.copy.help", defaultValue: "Copy the key",
+                                     comment: "Tooltip for the API key copy button"))
+                        Button(String(localized: "server.api_key.save", defaultValue: "Save",
+                                      comment: "Button that saves the API key and restarts the server")) {
+                            vm.applyApiKey(services: services)
+                        }
+                        .buttonStyle(.br(.primary, size: .small))
+                        .disabled(!vm.hasPendingApiKey(services: services))
+                    }
+                }
+            }
+
             SectionHeader(String(localized: "server.section.endpoints",
                                   defaultValue: "API Endpoints",
                                   comment: "Section heading for the API endpoints list"))

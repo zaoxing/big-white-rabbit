@@ -77,6 +77,7 @@ def serve(
     ssd_hotlist_bytes: int | None = None,
     safety_config: str | None = None,
     engine: str = "metal",
+    api_key: str | None = None,
 ) -> None:
     import uvicorn
 
@@ -121,7 +122,7 @@ def serve(
         # returns immediately even for a directory of 27B weights.
         app = build_app(
             None, config, served_model_name=served_model_name, model_dir=model_dir,
-            preload=preload,
+            preload=preload, api_key=api_key,
         )
         uvicorn.run(app, host=host, port=port, log_level=log_level, workers=1)
         return
@@ -131,7 +132,7 @@ def serve(
         # llama Model to load (MLXEngine loads it lazily itself).
         app = build_app(
             None, config,
-            served_model_name=served_model_name, mlx_model_path=model_path,
+            served_model_name=served_model_name, mlx_model_path=model_path, api_key=api_key,
         )
         uvicorn.run(app, host=host, port=port, log_level=log_level, workers=1)
         return
@@ -145,7 +146,7 @@ def serve(
 
     app = build_app(
         model, config,
-        served_model_name=served_model_name, draft_model=draft_model
+        served_model_name=served_model_name, draft_model=draft_model, api_key=api_key,
     )
 
     try:

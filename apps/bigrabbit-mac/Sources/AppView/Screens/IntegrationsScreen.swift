@@ -20,7 +20,8 @@ struct IntegrationsScreen: View {
             FooterBar(error: vm.lastError)
         }
         .task(id: "\(services.config.host):\(services.config.port)") {
-            vm.setEndpoint(host: services.config.host, port: services.config.port)
+            vm.setEndpoint(host: services.config.host, port: services.config.port,
+                           apiKey: services.config.apiKey)
             await vm.load(client: services.client)
         }
     }
