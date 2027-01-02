@@ -360,9 +360,10 @@ def test_anthropic_stream_flushed_eog_retire_is_not_an_output_token(flushing_app
 
 def test_bench_row_flushed_eog_retire_is_not_a_generated_token(flushing_app) -> None:
     """The bench row counts with the same rule. The count is not reported
-    directly, but `gen_tps = n / decode_s` and `tpot_ms = decode_s / (n - 1)`
-    share the one `decode_s`, so their product is `n / (n - 1)` whatever the
-    timing: 2.0 for the two generated tokens, 1.5 if the retire were counted.
+    directly, but `total_throughput = (prompt + generated) / e2e_latency_s`, so
+    their product less the prompt is the count whatever the timing: 2 for the two
+    generated tokens, 3 if the retire were counted. (gen_tps and tpot_ms no longer
+    carry it: both are measured over the tokens between the second and the last.)
     """
 
     async def go():
@@ -382,4 +383,4 @@ def test_bench_row_flushed_eog_retire_is_not_a_generated_token(flushing_app) -> 
     row = run["results"][0]
     assert row["error"] is None, row
     n = len(FLUSHED_PIECES)
-    assert row["gen_tps"] * row["tpot_ms"] / 1000 == pytest.approx(n / (n - 1)), row
+    assert row["total_throughput"] * row["e2e_latency_s"] - row["pp"] == pytest.approx(n), row
