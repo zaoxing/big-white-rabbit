@@ -693,7 +693,7 @@ final class MenubarController: NSObject {
                 object: existing
             )
         }
-        let p = MenubarStatsPoller(baseURL: baseURL)
+        let p = MenubarStatsPoller(baseURL: baseURL, apiKey: { AppConfig.load().apiKey })
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(statsDidUpdate(_:)),

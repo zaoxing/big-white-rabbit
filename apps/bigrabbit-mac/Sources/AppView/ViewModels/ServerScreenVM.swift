@@ -28,6 +28,9 @@ final class ServerScreenVM {
     var basePathText: String = AppConfig.defaultBasePath()
     /// The one model directory the server is started with (`--model-dir`).
     var modelDirText: String = ""
+    /// The API key field. Empty means the server asks for none.
+    var apiKeyText: String = ""
+    var showsApiKey: Bool = false
     var lastError: String?
     private(set) var isMovingBasePath: Bool = false
 
@@ -44,6 +47,7 @@ final class ServerScreenVM {
     @ObservationIgnored private var syncedPortText: String?
     @ObservationIgnored private var syncedBasePath: String?
     @ObservationIgnored private var syncedModelDir: String?
+    @ObservationIgnored private var syncedApiKey: String?
 
     @ObservationIgnored
     private weak var client: BRClient?
@@ -84,6 +88,78 @@ final class ServerScreenVM {
         let dir = config.effectiveModelDirs.first ?? config.modelDir
         if syncedModelDir == nil || modelDirText == syncedModelDir { modelDirText = dir }
         syncedModelDir = dir
+
+        let key = config.apiKey ?? ""
+        if syncedApiKey == nil || apiKeyText == syncedApiKey { apiKeyText = key }
+        syncedApiKey = key
+    }
+
+    // MARK: - API key
+
+    nonisolated static let apiKeyMinLength = 8
+
+    /// nil when `key` can be saved: empty (no key) or long enough with no spaces.
+    /// The server refuses to start on anything else (server/auth.py).
+    nonisolated static func apiKeyProblem(_ key: String) -> String? {
+        if key.isEmpty { return nil }
+        if key.count < apiKeyMinLength || key.contains(where: { $0.isWhitespace || $0.isNewline }) {
+            return String(localized: "server.api_key.invalid",
+                          defaultValue: "An API key is at least 8 characters with no spaces.",
+                          comment: "Error when the API key field holds a key the server would refuse")
+        }
+        return nil
+    }
+
+    /// 32 characters from the system's random source, URL-safe.
+    nonisolated static func generatedApiKey() -> String {
+        var bytes = [UInt8](repeating: 0, count: 24)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return Data(bytes).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+    }
+
+    func generateApiKey() {
+        apiKeyText = Self.generatedApiKey()
+        showsApiKey = true
+    }
+
+    func hasPendingApiKey(services: AppServices) -> Bool {
+        apiKeyText != (services.config.apiKey ?? "")
+    }
+
+    /// Anyone on the network can reach the server and it asks for no key.
+    func isOpenToNetwork(services: AppServices) -> Bool {
+        !["127.0.0.1", "localhost", "::1"].contains(services.config.bindAddress)
+            && (services.config.apiKey ?? "").isEmpty
+    }
+
+    /// Save the key and restart the server, which reads it when it starts.
+    func applyApiKey(services: AppServices) {
+        let key = apiKeyText
+        if let problem = Self.apiKeyProblem(key) {
+            lastError = problem
+            return
+        }
+        var updated = services.config
+        updated.apiKey = key.isEmpty ? nil : key
+        do {
+            try updated.save()
+            services.updateConfig(updated)
+            lastError = nil
+        } catch {
+            lastError = error.brDescription
+            return
+        }
+        guard services.serverState.isRunningLike else { return }
+        Task {
+            do {
+                try await services.restartServer()
+                self.lastError = nil
+            } catch {
+                self.lastError = error.brDescription
+            }
+        }
     }
 
     // MARK: - Apply orchestrator

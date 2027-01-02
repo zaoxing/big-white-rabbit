@@ -24,6 +24,7 @@ final class IntegrationsScreenVM {
     /// The app's configured connectable host and port.
     private(set) var serverHost: String = IntegrationsScreenVM.defaultHost
     private(set) var serverPort: Int = IntegrationsScreenVM.defaultPort
+    private(set) var serverApiKey: String?
 
     /// Popup options: "Server default" first, then every model id.
     var modelOptions: [(String, String)] {
@@ -51,13 +52,15 @@ final class IntegrationsScreenVM {
         Self.claudeEnvRecipe(
             host: serverHost,
             port: serverPort,
-            model: selectedModel.isEmpty ? (availableModels.first ?? "") : selectedModel
+            model: selectedModel.isEmpty ? (availableModels.first ?? "") : selectedModel,
+            apiKey: serverApiKey
         )
     }
 
-    func setEndpoint(host: String, port: Int) {
+    func setEndpoint(host: String, port: Int, apiKey: String? = nil) {
         serverHost = host
         serverPort = port
+        serverApiKey = apiKey
     }
 
     func load(client: BRClient) async {
@@ -90,11 +93,14 @@ final class IntegrationsScreenVM {
         return parts.joined(separator: " ")
     }
 
-    nonisolated static func claudeEnvRecipe(host: String, port: Int, model: String) -> String {
+    nonisolated static func claudeEnvRecipe(host: String, port: Int, model: String,
+                                            apiKey: String? = nil) -> String {
         let model = model.isEmpty ? "MODEL_ID" : model
         var parts = ["env", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_OAUTH_TOKEN"]
         parts.append("ANTHROPIC_BASE_URL=\(shellQuote(serverOrigin(host: host, port: port)))")
-        parts.append("ANTHROPIC_AUTH_TOKEN=br")
+        // The server's key when it asks for one; otherwise any token will do.
+        let token = apiKey.flatMap { $0.isEmpty ? nil : $0 } ?? "br"
+        parts.append("ANTHROPIC_AUTH_TOKEN=\(shellQuote(token))")
         for name in ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
                      "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
                      "CLAUDE_CODE_SUBAGENT_MODEL"] {

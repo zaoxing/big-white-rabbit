@@ -19,7 +19,15 @@ _BARS = "▁▂▃▄▅▆▇█"
 
 
 def fetch(server: str, timeout: float = 5.0) -> dict[str, Any]:
-    with urllib.request.urlopen(f"{server.rstrip('/')}/v1/stats", timeout=timeout) as reply:
+    from .server.auth import resolve_api_key
+
+    try:
+        key = resolve_api_key()  # the server's key, when it has one (server/auth.py)
+    except ValueError:
+        key = None
+    request = urllib.request.Request(f"{server.rstrip('/')}/v1/stats",
+                                     headers={"Authorization": f"Bearer {key}"} if key else {})
+    with urllib.request.urlopen(request, timeout=timeout) as reply:
         return json.load(reply)
 
 

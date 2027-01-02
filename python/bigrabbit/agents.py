@@ -33,9 +33,9 @@ def _max_output(ctx: int) -> int:
     return max(1, min(ctx // 4, 32768))
 
 
-def _claude(origin: str, model: str, ctx: int) -> tuple[list[str], dict[str, str]]:
+def _claude(origin: str, model: str, ctx: int, key: str = "br") -> tuple[list[str], dict[str, str]]:
     env = {
-        "ANTHROPIC_BASE_URL": origin, "ANTHROPIC_AUTH_TOKEN": "br",
+        "ANTHROPIC_BASE_URL": origin, "ANTHROPIC_AUTH_TOKEN": key,
         "CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(ctx),
         "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(_max_output(ctx)),
         # Its per-request header line would change the prompt every turn and defeat the
@@ -48,7 +48,7 @@ def _claude(origin: str, model: str, ctx: int) -> tuple[list[str], dict[str, str
     return ["claude"], env
 
 
-def _codex(origin: str, model: str, ctx: int) -> tuple[list[str], dict[str, str]]:
+def _codex(origin: str, model: str, ctx: int, key: str = "br") -> tuple[list[str], dict[str, str]]:
     settings = {
         "model_provider": "bigrabbit",
         "model_providers.bigrabbit.name": "BigRabbit for Mac",
@@ -58,17 +58,17 @@ def _codex(origin: str, model: str, ctx: int) -> tuple[list[str], dict[str, str]
         "model_context_window": ctx,
     }
     argv = ["codex", "-m", model]
-    for key, value in settings.items():
-        argv += ["-c", f"{key}={json.dumps(value)}"]  # a JSON scalar is a TOML scalar
-    return argv, {"BR_API_KEY": "br"}
+    for name, value in settings.items():
+        argv += ["-c", f"{name}={json.dumps(value)}"]  # a JSON scalar is a TOML scalar
+    return argv, {"BR_API_KEY": key}
 
 
-def _opencode(origin: str, model: str, ctx: int) -> tuple[list[str], dict[str, str]]:
+def _opencode(origin: str, model: str, ctx: int, key: str = "br") -> tuple[list[str], dict[str, str]]:
     config = {
         "$schema": "https://opencode.ai/config.json",
         "provider": {"bigrabbit": {
             "npm": "@ai-sdk/openai-compatible", "name": "BigRabbit for Mac",
-            "options": {"baseURL": f"{origin}/v1"},
+            "options": {"baseURL": f"{origin}/v1", "apiKey": key},
             "models": {model: {"name": model, "limit": {"context": ctx, "output": _max_output(ctx)}}},
         }},
         "model": f"bigrabbit/{model}",
@@ -76,22 +76,40 @@ def _opencode(origin: str, model: str, ctx: int) -> tuple[list[str], dict[str, s
     return ["opencode"], {"OPENCODE_CONFIG_CONTENT": json.dumps(config)}
 
 
-AGENTS: dict[str, Callable[[str, str, int], tuple[list[str], dict[str, str]]]] = {
+AGENTS: dict[str, Callable[..., tuple[list[str], dict[str, str]]]] = {
     "claude": _claude, "codex": _codex, "opencode": _opencode,
 }
 
 
-def _get(url: str) -> Any:
-    with urllib.request.urlopen(url, timeout=5) as reply:
+def _get(url: str, key: str | None = None) -> Any:
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"} if key else {})
+    with urllib.request.urlopen(request, timeout=5) as reply:
         return json.load(reply)
 
 
 def launch(agent: str, server: str, extra: Sequence[str] = (), *, model: str | None = None,
            dry_run: bool = False) -> int:
     origin = server.rstrip("/").removesuffix("/v1")
+    from .server.auth import resolve_api_key
+
     try:
-        served = [m["id"] for m in _get(f"{origin}/v1/models")["data"]]
-        ctx = int(_get(f"{origin}/v1/stats")["model"]["ctx"])
+        # The server's key, found where the server finds it: BR_API_KEY, else the
+        # settings file the Mac app writes. None when the server checks no key.
+        key = resolve_api_key()
+    except ValueError as exc:
+        print(f"br launch: {exc}", file=sys.stderr)
+        return 2
+    try:
+        served = [m["id"] for m in _get(f"{origin}/v1/models", key)["data"]]
+        ctx = int(_get(f"{origin}/v1/stats", key)["model"]["ctx"])
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            print(f"br launch: the server at {origin} asks for an API key and "
+                  f"{'the one in BR_API_KEY or the settings file is not it' if key else 'none is set'}; "
+                  "export BR_API_KEY=<its key>", file=sys.stderr)
+        else:
+            print(f"br launch: the server at {origin} answered {exc.code}", file=sys.stderr)
+        return 1
     except (OSError, urllib.error.URLError, ValueError, KeyError) as exc:
         print(f"br launch: no server at {origin} ({exc}); start one with `br serve`", file=sys.stderr)
         return 1
@@ -101,7 +119,7 @@ def launch(agent: str, server: str, extra: Sequence[str] = (), *, model: str | N
         print(f"br launch: the server does not serve {model!r}; it has: {', '.join(served) or 'nothing'}",
               file=sys.stderr)
         return 2
-    argv, env = AGENTS[agent](origin, model, ctx)
+    argv, env = AGENTS[agent](origin, model, ctx, key or "br")
     argv += extra
     removed = [k for k in CLOUD_KEYS if k in os.environ]
     if dry_run:

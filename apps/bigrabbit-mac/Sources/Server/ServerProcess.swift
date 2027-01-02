@@ -132,6 +132,9 @@ final class ServerProcess: @unchecked Sendable {
     private(set) var preloadModel: String?
     /// `--safety on`: read from settings.json at `start()`, like the rest.
     private(set) var safetyEnabled: Bool = false
+    /// The key the server asks clients for, or nil for none. Read at `start()`; handed
+    /// to the child as BR_API_KEY, not as an argument, which `ps` would show.
+    private(set) var apiKey: String?
     private let runtime: PythonRuntime
     private var resolver: PortConflictResolver
 
@@ -160,6 +163,18 @@ final class ServerProcess: @unchecked Sendable {
         if let preloadModel { self.preloadModel = preloadModel }
         if let safetyEnabled { self.safetyEnabled = safetyEnabled }
         self.resolver = PortConflictResolver(host: self.host, port: self.port)
+    }
+
+    /// The child's environment with the key set, or cleared: a BR_API_KEY inherited
+    /// from somewhere else must not lock a server the settings say is open.
+    static func childEnvironment(_ base: [String: String], apiKey: String?) -> [String: String] {
+        var env = base
+        if let apiKey, !apiKey.isEmpty {
+            env["BR_API_KEY"] = apiKey
+        } else {
+            env.removeValue(forKey: "BR_API_KEY")
+        }
+        return env
     }
 
     // Tunables (mirror server_manager.py)
@@ -241,6 +256,8 @@ final class ServerProcess: @unchecked Sendable {
             ?? saved.modelDir
             ?? AppConfig.defaultModelDir(forBasePath: basePath.path)
         let nextPreload = saved.preloadModel.flatMap { $0.isEmpty ? nil : $0 }
+        apiKey = env["BR_API_KEY"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? saved.apiKey.flatMap { $0.isEmpty ? nil : $0 }
         try reconfigure(bindAddress: nextHost, port: nextPort, modelDir: nextModelDir,
                         preloadModel: .some(nextPreload),
                         safetyEnabled: saved.safetyEnabled ?? false)
@@ -371,7 +388,7 @@ final class ServerProcess: @unchecked Sendable {
         let proc = Process()
         proc.executableURL = runtime.executable
         proc.arguments = makeArguments()
-        proc.environment = runtime.makeEnvironment()
+        proc.environment = Self.childEnvironment(runtime.makeEnvironment(), apiKey: apiKey)
         proc.standardOutput = handle
         proc.standardError  = handle
         proc.terminationHandler = { [weak self] term in

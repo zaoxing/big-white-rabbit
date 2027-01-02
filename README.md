@@ -210,6 +210,30 @@ br tune --engine mlx -m models/Qwen3.8-27B-Uncensored-MLX-4bit/4-bit --depths of
 | `--concurrency-control aimd` | With `--mlx-batch`: search for the batch width that decodes fastest, up to `--n-seq-max`; queue or park the rest | Off for a reason: on the 30B MoE wider was always faster (66 tok/s at 1 row, 103 at 4, 126 at 8), so the search found the ceiling and cost ~13% getting there (109 tok/s over 30 s). For loads where a wide batch stops paying |
 | `--mlx-mtp` | MTP-head speculation (MLX) | Output-identical but **slower** on mlx-lm 0.31.3 — the trunk forward is linear in rows. Off for a reason; see `SPEC-mlx-mtp-draft.md` |
 
+## API key
+
+The server asks for no key unless you set one. With a key, every route needs it: the
+OpenAI and Anthropic APIs, Safety, stats, and the admin API and pages that load, delete
+and download models. Only `/health` and the sign-in page stay open.
+
+```bash
+BR_API_KEY=$(openssl rand -hex 16) br serve --model-dir ~/models
+curl -H "Authorization: Bearer $BR_API_KEY" http://127.0.0.1:1919/v1/models
+```
+
+- **Setting it:** `BR_API_KEY` in the environment, or `--api-key KEY` (visible in `ps`),
+  or the **API Key** field on the Mac app's Server screen, which saves it to
+  `~/.bigrabbit/settings.json` and restarts the server. At least 8 characters, no spaces;
+  the server refuses to start on a weaker one instead of starting open.
+- **Sending it:** `Authorization: Bearer KEY` (OpenAI clients, Claude Code) or
+  `x-api-key: KEY` (Anthropic SDKs). A browser is sent to `/admin/login` and keeps an
+  HttpOnly session cookie for 30 days; changing the key ends every session.
+- **Agents:** `br launch` and `br monitor` read the same key from `BR_API_KEY` or the
+  settings file and pass it on, so they need nothing extra on the Mac that runs the app.
+- **What it is not:** traffic is plain HTTP, so on a network the key can be read in
+  transit. Keep the server on `127.0.0.1`, or put TLS in front of it. `br serve` warns
+  when it listens beyond this Mac with no key.
+
 ## Multi-model pool & web UI
 
 `--model-dir` serves every model under a directory instead of one fixed model.

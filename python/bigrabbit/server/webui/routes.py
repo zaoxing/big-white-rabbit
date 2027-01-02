@@ -267,14 +267,38 @@ def build_router(
 
     @router.get("/auto-login")
     async def auto_login(redirect: str = "") -> RedirectResponse:
-        # There is no login to perform; what the caller wants is the page. Only this
-        # UI's own pages: a redirect target is not taken from the query as given.
+        # What the caller wants is the page; with a key set, the auth middleware has
+        # already sent an unsigned browser to /admin/login. Only this UI's own pages:
+        # a redirect target is not taken from the query as given.
         target = redirect if redirect in ("/admin/dashboard", "/admin/chat") else "/admin/"
         return RedirectResponse(url=target, status_code=302)
 
+    @router.get("/login", response_class=HTMLResponse)
+    async def login_page(request: Request):
+        if getattr(request.app.state, "auth", None) is None:
+            return RedirectResponse(url="/admin/", status_code=302)
+        from ..auth import LOGIN_PAGE
+
+        return HTMLResponse(LOGIN_PAGE, headers={"Cache-Control": "no-store"})
+
     @router.post("/api/login")
-    async def login() -> JSONResponse:
-        return JSONResponse({"status": "ok", "auth_enabled": False})
+    async def login(request: Request) -> JSONResponse:
+        auth = getattr(request.app.state, "auth", None)
+        if auth is None:
+            return JSONResponse({"status": "ok", "auth_enabled": False})
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        presented = body.get("api_key") if isinstance(body, dict) else None
+        if not isinstance(presented, str) or not auth.matches(presented):
+            return JSONResponse({"detail": "invalid API key"}, status_code=401)
+        from ..auth import COOKIE
+
+        reply = JSONResponse({"status": "ok", "auth_enabled": True})
+        # 30 days; the token is derived from the key, so changing the key ends it sooner.
+        reply.set_cookie(COOKIE, auth.token, max_age=30 * 86400, httponly=True, samesite="strict", path="/")
+        return reply
 
     @router.get("/api/server-info")
     async def server_info(request: Request) -> JSONResponse:
@@ -521,7 +545,7 @@ def build_router(
         model_dirs = [str(pool.model_dir)] if pool is not None else []
         return JSONResponse(
             {
-                "auth_enabled": False,
+                "auth_enabled": getattr(request.app.state, "auth", None) is not None,
                 "app_name": "BigRabbit",
                 "single_model": pool is None,
                 "server": {
@@ -547,7 +571,8 @@ def build_router(
                 },
                 # api_key_set is non-optional in AuthSettings; br checks no
                 # key, so it is False rather than absent.
-                "auth": {"auth_enabled": False, "api_key_set": False},
+                "auth": {"auth_enabled": getattr(request.app.state, "auth", None) is not None,
+                         "api_key_set": getattr(request.app.state, "auth", None) is not None},
             }
         )
 

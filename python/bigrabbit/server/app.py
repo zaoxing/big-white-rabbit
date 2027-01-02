@@ -355,6 +355,7 @@ def build_app(
     mlx_model_path: str | None = None,
     model_dir: str | None = None,
     preload: str | None = None,
+    api_key: str | None = None,
 ) -> FastAPI:
     config = config or EngineConfig()
     # Pool mode: `model_dir` replaces the single model/mlx_model_path pair.
@@ -515,6 +516,14 @@ def build_app(
                 await async_engine.stop()
 
     app = FastAPI(title="BigRabbit for Mac", lifespan=lifespan)
+    # None leaves the server open, as it always was. With a key, everything but the
+    # health probe and the sign-in page needs it (server/auth.py).
+    app.state.auth = None
+    if api_key:
+        from .auth import ApiKeyAuth
+
+        app.add_middleware(ApiKeyAuth, key=api_key)
+        app.state.auth = ApiKeyAuth(None, api_key)
     app.state.engine = async_engine
     safety = SafetySurface(engine, pool=pool, requested=config.safety_config, model_name=model_name)
     app.add_exception_handler(SafetyStopped, safety_stopped_response)  # type: ignore[arg-type]
