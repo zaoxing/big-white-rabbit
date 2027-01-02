@@ -221,6 +221,7 @@ _NOT_PROFILE_SETTINGS = {
     "ssd_hotlist_bytes": "ssd_hotlist sizing; same profiling-only path",
     "draft_max_drafts": "the draft Model object is passed by the launcher, not a recipe",
     "safety_config": "a plan's probes belong to one checkpoint; the launcher names it",
+    "n_ctx_auto": "the launcher's note that nobody chose n_ctx; the pool sizes it per model",
     "speculative_opportunistic": "n-gram drafting policy; the launcher has no flag for it",
 }
 
